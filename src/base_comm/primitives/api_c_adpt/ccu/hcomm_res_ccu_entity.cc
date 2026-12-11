@@ -10,8 +10,6 @@
 
 #include "hcomm_res_ccu_entity.h"
 
-#include "acl/acl_rt.h"
-
 #include "ccu_dev_mgr_imp.h"
 #include "ccu_instance.h"
 #include "endpoint_pair/channel/channel_process_pub.h"
@@ -19,6 +17,7 @@
 #include "hcomm_adapter_hccp.h"
 #include "log.h"
 #include "common/cast_utils_pub.h"
+#include "orion_adapter_rts.h"
 
 namespace {
 constexpr uint32_t CCU_INSTR_WIDTH_BYTES = 32U; // 单条 CCU 微码指令宽度
@@ -49,16 +48,16 @@ bool CheckSubmitInstsParams(
 
 HcclResult CopyInstsToDevice(uint64_t byteSize, const void* data, void*& devMem)
 {
-    HcclResult ret = static_cast<HcclResult>(aclrtMalloc(&devMem, byteSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    HcclResult ret = Hccl::HrtMalloc(byteSize, ACL_MEM_MALLOC_HUGE_FIRST, devMem);
     if (ret != HcclResult::HCCL_SUCCESS || devMem == nullptr) {
         HCCL_ERROR(
             "[HcommCcuSubmitInsts] alloc staging device memory failed, byteSize[%llu] ret[%d].",
             static_cast<unsigned long long>(byteSize), ret);
         return ret == HcclResult::HCCL_SUCCESS ? HcclResult::HCCL_E_INTERNAL : ret;
     }
-    ret = static_cast<HcclResult>(aclrtMemcpy(devMem, byteSize, data, byteSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    ret = Hccl::HrtMemcpy(devMem, byteSize, data, byteSize, Hccl::rtMemcpyKind_t::RT_MEMCPY_HOST_TO_DEVICE);
     if (ret != HcclResult::HCCL_SUCCESS) {
-        (void)aclrtFree(devMem);
+        (void)Hccl::HrtFree(devMem);
         devMem = nullptr;
         HCCL_ERROR("[HcommCcuSubmitInsts] copy instructions to device failed, ret[%d].", ret);
     }
@@ -117,10 +116,10 @@ HcommResult HcommCcuSubmitInsts(
         }
 
         ret = SubmitInstsToDevice(deviceLogicId, dieId, startInstructionId, instNum, byteSize, devMem);
-        (void)aclrtFree(devMem);
+        (void)Hccl::HrtFree(devMem);
         return static_cast<int32_t>(ret);
     } catch (...) {
-        (void)aclrtFree(devMem);
+        (void)Hccl::HrtFree(devMem);
         HCCL_ERROR("[HcommCcuSubmitInsts] caught exception, devLogicId[%d].", deviceLogicId);
         return static_cast<int32_t>(HcclResult::HCCL_E_INTERNAL);
     }

@@ -13,11 +13,11 @@
 
 #include <cstdint>
 
-#include "acl/acl_rt.h"
 #include "ccu_dev_mgr_imp.h"
 #include "ccu_instance.h"
 #include "hcomm_adapter_hccp.h"
 #include "hcomm_res_ccu_entity.h"
+#include "orion_adapter_rts.h"
 
 using namespace hcomm;
 
@@ -28,17 +28,26 @@ constexpr uint32_t OVERFLOW_INST_NUM = 0x8000000U;
 // startInstId 初始哨兵值，用于验证失败路径会被置 0
 constexpr uint32_t START_INST_ID_SENTINEL = 0xFFFFU;
 
-void MockAclrtMallocSuccess(void** devMem)
+// HrtMalloc 的 devPtr 是引用出参，不能使用 outBoundP，须通过 invoke 桩原生回写。
+static void* g_hrtMallocResult = nullptr;
+
+static HcclResult StubHrtMallocSuccess(u64 size, int memType, void*& devPtr)
 {
-    MOCKER(aclrtMalloc)
-        .stubs()
-        .with(outBoundP(devMem, sizeof(void*)), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_SUCCESS));
+    (void)size;
+    (void)memType;
+    devPtr = g_hrtMallocResult;
+    return HcclResult::HCCL_SUCCESS;
 }
 
-void MockAclrtMemcpy(aclError ret)
+void MockHrtMallocSuccess(void** devMem)
 {
-    MOCKER(aclrtMemcpy)
+    g_hrtMallocResult = *devMem;
+    MOCKER(Hccl::HrtMalloc).stubs().will(invoke(StubHrtMallocSuccess));
+}
+
+void MockHrtMemcpy(HcclResult ret)
+{
+    MOCKER(Hccl::HrtMemcpy)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any(), mockcpp::any())
         .will(returnValue(ret));
@@ -88,13 +97,13 @@ TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_ByteSizeExceedsLimit_E
     EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, OVERFLOW_INST_NUM), static_cast<HcommResult>(HCCL_E_PARA));
 }
 
-// 验证 aclrtMalloc 返回成功但 devMem 为空时按内部错误处理，不进入 H2D 拷贝。
+// 验证 HrtMalloc 返回成功但 devMem 为空时按内部错误处理，不进入 H2D 拷贝。
 TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_MallocOkButDevMemNull_Expect_HCCL_E_INTERNAL)
 {
     uint8_t insts[64] = {};
     void* nullDevMem = nullptr;
-    MockAclrtMallocSuccess(&nullDevMem);
-    MOCKER(aclrtFree).expects(never());
+    MockHrtMallocSuccess(&nullDevMem);
+    MOCKER(Hccl::HrtFree).expects(never());
 
     EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_E_INTERNAL));
 }
@@ -102,34 +111,34 @@ TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_MallocOkButDevMemNull_
 TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_MallocFailed_Expect_ErrorPropagated)
 {
     uint8_t insts[64] = {};
-    MOCKER(aclrtMalloc)
+    MOCKER(Hccl::HrtMalloc)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any())
-        .will(returnValue(ACL_ERROR_INVALID_PARAM));
-    MOCKER(aclrtFree).expects(never());
+        .will(returnValue(HcclResult::HCCL_E_INTERNAL));
+    MOCKER(Hccl::HrtFree).expects(never());
 
-    EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(ACL_ERROR_INVALID_PARAM));
+    EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_E_INTERNAL));
 }
 
 TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_MemcpyFailed_Expect_ErrorPropagatedAndDevMemFreed)
 {
     uint8_t insts[64] = {};
     void* fakeDevMem = reinterpret_cast<void*>(0x10);
-    MockAclrtMallocSuccess(&fakeDevMem);
-    MockAclrtMemcpy(ACL_ERROR_INVALID_PARAM);
-    MOCKER(aclrtFree).expects(once()).with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
+    MockHrtMallocSuccess(&fakeDevMem);
+    MockHrtMemcpy(HcclResult::HCCL_E_INTERNAL);
+    MOCKER(Hccl::HrtFree).expects(once()).with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
 
-    EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(ACL_ERROR_INVALID_PARAM));
+    EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_E_INTERNAL));
 }
 
 TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_DriverFailed_Expect_ErrorPropagatedAndDevMemFreed)
 {
     uint8_t insts[64] = {};
     void* fakeDevMem = reinterpret_cast<void*>(0x10);
-    MockAclrtMallocSuccess(&fakeDevMem);
-    MockAclrtMemcpy(ACL_SUCCESS);
+    MockHrtMallocSuccess(&fakeDevMem);
+    MockHrtMemcpy(HcclResult::HCCL_SUCCESS);
     MockCcuCustomChannel(HCCL_E_INTERNAL);
-    MOCKER(aclrtFree).expects(once()).with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
+    MOCKER(Hccl::HrtFree).expects(once()).with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
 
     EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_E_INTERNAL));
 }
@@ -138,10 +147,10 @@ TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_Normal_Expect_SuccessA
 {
     uint8_t insts[64] = {};
     void* fakeDevMem = reinterpret_cast<void*>(0x10);
-    MockAclrtMallocSuccess(&fakeDevMem);
-    MockAclrtMemcpy(ACL_SUCCESS);
+    MockHrtMallocSuccess(&fakeDevMem);
+    MockHrtMemcpy(HcclResult::HCCL_SUCCESS);
     MockCcuCustomChannel(HCCL_SUCCESS);
-    MOCKER(aclrtFree).expects(once()).with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
+    MOCKER(Hccl::HrtFree).expects(once()).with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
 
     EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_SUCCESS));
 }
@@ -151,13 +160,13 @@ TEST_F(HcommResCcuEntityTest, Ut_HcommCcuSubmitInsts_When_Exception_Expect_Inter
 {
     uint8_t insts[64] = {};
     void* fakeDevMem = reinterpret_cast<void*>(0x10);
-    MockAclrtMallocSuccess(&fakeDevMem);
-    MockAclrtMemcpy(ACL_SUCCESS);
+    MockHrtMallocSuccess(&fakeDevMem);
+    MockHrtMemcpy(HcclResult::HCCL_SUCCESS);
     MOCKER(HccpRaTlvCcuCustomChannel)
         .stubs()
         .with(mockcpp::any(), mockcpp::any(), mockcpp::any())
         .will(throws(std::runtime_error("test exception")));
-    MOCKER(aclrtFree).expects(once()).with(mockcpp::any()).will(returnValue(ACL_SUCCESS));
+    MOCKER(Hccl::HrtFree).expects(once()).with(mockcpp::any()).will(returnValue(HcclResult::HCCL_SUCCESS));
 
     EXPECT_EQ(HcommCcuSubmitInsts(0, 0, 0, insts, 2), static_cast<HcommResult>(HCCL_E_INTERNAL));
 }
