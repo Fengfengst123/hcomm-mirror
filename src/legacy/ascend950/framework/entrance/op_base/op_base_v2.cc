@@ -1054,11 +1054,6 @@ HcclResult HcclCreateSubCommConfigV2(
             static_cast<uint32_t>(parentDepth), static_cast<uint32_t>(MAX_SUB_COMM_DEPTH)),
         HCCL_E_NOT_SUPPORT);
 
-    CHK_PRT_RET(
-        opbasedCommInfoV2.pComm == nullptr,
-        HCCL_ERROR("[Create][Group]HcclCommInfoV2.pComm is null, please check if the initialize process is called."),
-        HCCL_E_PTR);
-
     std::unique_lock<std::mutex> groupParaLock(opbasedCommInfoV2.groupParamsLock);
 
     string subCommIdStr(commId + "_sub_" + to_string(subCommId));

@@ -390,13 +390,6 @@ HcclResult HcomGetRankIdV2(const char* group, u32* rankId)
 
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
 
-    // 校验通信域非空
-    CHK_PRT_RET(
-        hcomCommInfoV2.pComm == nullptr,
-        HCCL_ERROR("[Get][RankId]hcomCommInfoV2.pComm is null, "
-                   "please check if the initialize process is called."),
-        HCCL_E_PTR);
-
     // 校验worldgroup
     std::string strGroup = (group == nullptr || strlen(group) == 0) ? HCCL_WORLD_GROUP : group;
     if (strGroup == HCCL_WORLD_GROUP) {

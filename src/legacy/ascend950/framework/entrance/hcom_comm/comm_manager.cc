@@ -385,12 +385,6 @@ HcclResult HcomDestroyGroupImplV2(const std::string& group)
 HcclResult HcomGetWorldRankFromGroupRankV2(const char* group, u32 groupRank, u32* worldRank)
 {
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
-    // 校验通信域非空
-    CHK_PRT_RET(
-        hcomCommInfoV2.pComm == nullptr,
-        HCCL_ERROR("[Get][WorldRank]hcomCommInfoV2.pComm is null, "
-                   "please check if the initialize process is called."),
-        HCCL_E_PTR);
     // 获取group
     std::string strGroup = (group == nullptr) ? HCCL_WORLD_GROUP : group;
     if (strGroup == HCCL_WORLD_GROUP) {
@@ -434,12 +428,6 @@ HcclResult HcomGetWorldRankFromGroupRankV2(const char* group, u32 groupRank, u32
 HcclResult HcomGetGroupRankFromWorldRankV2(u32 worldRank, const char* group, u32* groupRank)
 {
     HcclCommInfoV2& hcomCommInfoV2 = GetCommInfoV2();
-    // 校验通信域非空
-    CHK_PRT_RET(
-        hcomCommInfoV2.pComm == nullptr,
-        HCCL_ERROR("[Get][GroupRank]hcomCommInfoV2.pComm is null, "
-                   "please check if the initialize process is called."),
-        HCCL_E_PTR);
     // 校验worldRank合法性
     if (worldRank >= hcomCommInfoV2.commParams.rankSize) {
         HCCL_ERROR(
