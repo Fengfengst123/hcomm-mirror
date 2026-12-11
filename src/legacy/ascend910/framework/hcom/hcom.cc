@@ -861,7 +861,7 @@ HcclResult HcomReduceScatterV(
     CHK_PTR_NULL(sdispls);
     if (UNLIKELY(recvCount > 0 && recvBuf == nullptr)) {
         RPT_INPUT_ERR(
-            true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
+            recvBuf == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
             std::vector<std::string>({"HcomReduceScatterV", "nullptr", "recvBuf", "non-null pointer"}));
         CHK_PTR_NULL(recvBuf);
     }

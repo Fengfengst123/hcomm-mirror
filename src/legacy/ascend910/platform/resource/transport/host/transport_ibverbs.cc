@@ -709,7 +709,7 @@ HcclResult TransportIbverbs::CreateOneQp(
 
     RPT_ENV_ERR(
         ret != 0 || (qpHandle == nullptr), "EI0007", vector<string>({"resource_type", "resource_info"}),
-        vector<string>({"qp", "CreateOneQp"}));
+        vector<string>({"qp", "QP resource for RDMA connection setup"}));
 
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,

@@ -458,8 +458,9 @@ HcclResult RankInfoDetectClient::ConstructRankTable(RankTableInfo& localRankTabl
         if (result != 0) {
             RPT_INPUT_ERR(
                 true, "EI0015", std::vector<std::string>({"error_reason"}),
-                std::vector<std::string>(
-                    {StringFormat("TopoAddrInfoGetSize failed, devPhyId[%u], result[%d]", devPhyId_, result)}));
+                std::vector<std::string>({StringFormat(
+                    "Failed to obtain the topology address information of device %u (internal status %d)", devPhyId_,
+                    result)}));
         } else if (bufSize > MAX_BUFFER_LEN) {
             RPT_INPUT_ERR(
                 true, "EI0015", std::vector<std::string>({"error_reason"}),
@@ -478,7 +479,9 @@ HcclResult RankInfoDetectClient::ConstructRankTable(RankTableInfo& localRankTabl
         RPT_INPUT_ERR(
             result != 0, "EI0015", std::vector<std::string>({"error_reason"}),
             std::vector<std::string>({StringFormat(
-                "TopoAddrInfoGet failed, devPhyId[%u], bufSize[%zu], result[%d]", devPhyId_, bufSize, result)}));
+                "Failed to obtain the topology address information of device %u (buffer size %zu bytes, internal "
+                "status %d)",
+                devPhyId_, bufSize, result)}));
         CHK_PRT_RET(
             result != 0,
             HCCL_ERROR(

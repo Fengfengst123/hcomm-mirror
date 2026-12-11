@@ -67,7 +67,7 @@ HcclResult RankTableReader::ReadNetLayerInfo(const nlohmann::json& rankLevelInfo
         if (kStrToNetType.count(netTypeStr) == 0) {
             RPT_INPUT_ERR(
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-                std::vector<std::string>({netTypeStr, "net_type", "valid Hccl::NetType"}));
+                std::vector<std::string>({netTypeStr, "net_type", "a valid net_type value in the ranktable file"}));
             return HCCL_E_PARA;
         }
         out.netType = kStrToNetType.at(netTypeStr);

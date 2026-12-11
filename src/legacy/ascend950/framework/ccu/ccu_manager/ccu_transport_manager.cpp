@@ -179,7 +179,7 @@ void CcuTransportMgr::WaitTransportsReady(vector<std::pair<CcuTransport*, LinkDa
             if (status == CcuTransport::TransStatus::SOCKET_TIMEOUT) {
                 RPT_INPUT_ERR(
                     true, "EI0006", std::vector<std::string>({"reason"}),
-                    std::vector<std::string>({"CcuTransport wait SOCKET_TIMEOUT."}));
+                    std::vector<std::string>({"Timed out waiting for the transport connection to be established."}));
                 HCCL_ERROR(
                     "[%s][%s] wait socket establish timeout, CcuTransport wait SOCKET_TIMEOUT, "
                     "commId[%s].",
@@ -208,7 +208,7 @@ void CcuTransportMgr::WaitTransportsReady(vector<std::pair<CcuTransport*, LinkDa
             // 上报EI0006
             RPT_INPUT_ERR(
                 true, "EI0006", std::vector<std::string>({"reason"}),
-                std::vector<std::string>({"CcuTransportMgr wait transports ready timeout."}));
+                std::vector<std::string>({"Timed out waiting for transports between devices to become ready."}));
             THROW<InternalException>(timeoutMsg);
         }
     }

@@ -175,7 +175,8 @@ HcclResult HcomCheckDataTypeV2(const HcclDataType dataType)
         }
         RPT_INPUT_ERR(
             true, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
-            vector<string>({"HcomCheckDataTypeV2", GetDataTypeEnumStrV2(dataType).c_str(), "dataType", expect}));
+            vector<string>(
+                {"collective communication operator", GetDataTypeEnumStrV2(dataType).c_str(), "dataType", expect}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] data type[%s] not supported", LOG_KEYWORDS_TASK_EXEC.c_str(),
             LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), HCCL_ERROR_CODE(HCCL_E_NOT_SUPPORT),
@@ -221,7 +222,7 @@ HcclResult HcomCheckOpParamV2(
             LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), HCCL_ERROR_CODE(HCCL_E_PTR));
         RPT_INPUT_ERR(
             true, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
-            vector<string>({"HcomCheckOpParamV2", "NULL", "stream", "please check stream that should not be nullptr"}));
+            vector<string>({tag, "NULL", "stream", "a non-null pointer"}));
         return HCCL_E_PTR;
     }
 
@@ -276,7 +277,8 @@ HcclResult HcomCheckReductionOpV2(const HcclReduceOp op)
         }
         RPT_INPUT_ERR(
             true, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
-            vector<string>({"HcomCheckReductionOpV2", GetReduceOpEnumStrV2(op), "op", "one of " + supportedList}));
+            vector<string>(
+                {"collective communication operator", GetReduceOpEnumStrV2(op), "op", "one of " + supportedList}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] Op:[%s] not supported", LOG_KEYWORDS_TASK_EXEC.c_str(),
             LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), HCCL_ERROR_CODE(HCCL_E_PARA), GetReduceOpEnumStrV2(op).c_str());
@@ -300,7 +302,8 @@ HcclResult HcomCheckProdDataTypeV2(const HcclDataType dataType)
         RPT_INPUT_ERR(
             true, "EI0003", vector<string>({"ccl_op", "value", "parameter", "expect"}),
             vector<string>(
-                {"HcomCheckProdDataTypeV2", GetDataTypeEnumStrV2(dataType), "dataType", "one of " + supportedList}));
+                {"collective communication operator", GetDataTypeEnumStrV2(dataType), "dataType",
+                 "one of " + supportedList}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] DataType:[%s] not supported PROD", LOG_KEYWORDS_TASK_EXEC.c_str(),
             LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), HCCL_ERROR_CODE(HCCL_E_PARA),

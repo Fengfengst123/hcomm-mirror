@@ -152,7 +152,8 @@ HcclResult RankTableReader::ReadLevelList(const nlohmann::json& json, NewRankInf
             RPT_INPUT_ERR(
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                 std::vector<std::string>(
-                    {std::to_string(levelSequence[i]), "net_layer", "strictly increasing sequence"}));
+                    {std::to_string(levelSequence[i]), "net_layer",
+                     "strictly greater than the previous net_layer value " + std::to_string(levelSequence[i - 1])}));
             return HCCL_E_PARA;
         }
     }

@@ -110,7 +110,8 @@ void AivInsPreprocessor::BatchBuildUrmaTransports(const vector<LinkData>& links)
             transportMgr->DumpNotReadyTransportsUrma();
             RPT_INPUT_ERR(
                 true, "EI0006", std::vector<std::string>({"reason"}),
-                std::vector<std::string>({"Aiv urma wait transports ready timeout."}));
+                std::vector<std::string>(
+                    {"Timed out waiting for the transport between local and remote devices to become ready."}));
             HCCL_ERROR(
                 "[%s][%s] wait socket establish timeout, Aiv urma wait transports ready timeout, commId[%s].",
                 LOG_KEYWORDS_INIT_CHANNEL.c_str(), LOG_KEYWORDS_TIMEOUT.c_str(), comm->GetId().c_str());

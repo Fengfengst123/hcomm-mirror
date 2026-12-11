@@ -223,14 +223,14 @@ void AivMc2Compont::AivMC2AllocCommResV2(Mc2InitTilingInner* mc2TilingPtr) const
     const auto offset = mc2TilingPtr->offset[0];
     const auto& commConfig
         = *(reinterpret_cast<const Mc2CcTilingInner*>(reinterpret_cast<const uint8_t*>(mc2TilingPtr) + offset));
-    HCCL_RUN_INFO(
+    HCCL_INFO(
         "[AivMc2Compont][AivMC2AllocCommRes] Mc2CcTilingInner skipLocalRankCopy[%u], skipBufferWindowCopy[%u], "
         "stepSize[%u], version[%u], protocol[%u], communicationEngine[%u], srcDataType[%u], dstDataType[%u], "
         "algConfig[%s], opType[%u], reduceType[%u]",
         commConfig.skipLocalRankCopy, commConfig.skipBufferWindowCopy, commConfig.stepSize, commConfig.version,
         commConfig.protocol, commConfig.communicationEngine, commConfig.srcDataType, commConfig.dstDataType,
         commConfig.algConfig, commConfig.opType, commConfig.reduceType);
-    HCCL_RUN_INFO("[AivMc2Compont][AivMC2AllocCommRes] groupName[%s]", commConfig.groupName);
+    HCCL_INFO("[AivMc2Compont][AivMC2AllocCommRes] groupName[%s]", commConfig.groupName);
     FillCollOperatorV2(commConfig);
 
     AivOpArgs aivArgs{};

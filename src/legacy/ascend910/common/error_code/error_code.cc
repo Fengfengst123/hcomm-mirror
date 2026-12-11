@@ -31,7 +31,7 @@ const std::string hcomm_g_msg = R"(
       "errClass": "HCCL Errors",
       "errTitle": "Communication_Error_Timeout",
       "ErrCode": "EI0002",
-      "ErrMessage": "A timeout occurred when the communication operator was waiting for the peer rank. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
+      "ErrMessage": "A timeout occurs when waiting for the peer rank to complete the communication task. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
       "Arglist": "remote_rankid, base_information, task_information, group_rank_content",
       "suggestion": {
         "Possible Cause": "1. An exception occurs during the execution on some NPUs in the cluster. As a result, collective communication operation failed.\r\n2. The execution speed on some NPU in the cluster is too slow to complete a communication operation within the timeout interval. (The default timeout interval is 1800s. You can set the interval by using HCCL_EXEC_TIMEOUT.)\r\n3. The number of training samples of each NPU is inconsistent.\r\n4. Packet loss or other connectivity problems occur on the communication link.",
@@ -100,7 +100,7 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "The %s versions are inconsistent. The local version is %s, while the remote version is %s.",
       "Arglist": "inconsistent_package, local_version, remote_version",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "The local and remote nodes have inconsistent Toolkit (cann-hcomm) or ops (cann-hccl) versions.",
         "Solution": "Install the same version. The local Toolkit (cann-hcomm) and ops (cann-hccl) versions must be consistent with the corresponding remote versions."
       }
     },
@@ -111,7 +111,7 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Device %s transport init error. Reason: %s.",
       "Arglist": "device_id,reason",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "The transport connection initialization failed, possibly due to a network port link down, incorrect IP configuration, or switch connectivity issues.",
         "Solution": "Use the following hccn_tool commands to check whether the port link is down. (The scope of i represents the number of NPUs of each node. 8 is used as an example.)\n1. Check whether the optical module is in position: for i in {0..7}; do hccn_tool -i $i -optical -g; done | grep present.\n2. Check whether the IP address is configured: for i in {0..7}; do hccn_tool -i $i -ip -g; done.\n3. Check whether the switch is connected: for i in {0..7}; do hccn_tool -i $i -lldp -g; done."
       }
     },
@@ -122,7 +122,7 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "P2P communication failed. Reason: %s",
       "Arglist": "reason",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "The NPU card is abnormal or the intra-node RoCE communication link is not enabled.",
         "Solution": "Ensure that the NPU card is normal and enter environment variable 'export HCCL_INTRA_ROCE_ENABLE=1'."
       }
     },
@@ -174,10 +174,10 @@ const std::string hcomm_g_msg = R"(
       "errClass": "HCCL Errors",
       "errTitle": "Communication_Error_Ranktable_Detect",
       "ErrCode": "EI0015",
-      "ErrMessage": "Failed to collect cluster information of the communicator based on rootInfo detection. Reason: %s.",
+      "ErrMessage": "Failed to collect cluster information of the communicator. Reason: %s.",
       "Arglist": "error_reason",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "1. Not all ranks in the communicator have delivered the communicator creation interface.\r\n2. The host network between nodes is unreachable.\r\n3. The HCCL_SOCKET_IFNAME environment variable is incorrectly configured.\r\n4. The connection timeout is too short.",
         "Solution":"1. Check whether all ranks in the communicator have delivered the communicator creation interface. \r\n2. Check the connectivity between the host networks of all nodes and the server node. \r\n3. Check whether the HCCL_SOCKET_IFNAME environment variable of all nodes is correctly configured. \r\n4. Increase the timeout by configuring the HCCL_CONNECT_TIMEOUT environment variable. \r\n5. For detailed troubleshooting guidance, search for the keyword \"EI0015\" on https://www.hiascend.com/document/."
       }
     },
@@ -199,8 +199,8 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Config %s is missing in the ranktable file.",
       "Arglist": "config",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "A required configuration item is missing in the ranktable file.",
+        "Solution": "Check the ranktable file and add the missing configuration item indicated in the error message."
       }
     },
     {
@@ -211,7 +211,7 @@ const std::string hcomm_g_msg = R"(
       "Arglist": "localServerId, localDeviceId, localDeviceIp, remoteServerId, remoteDeviceId, remoteDeviceIp",
       "suggestion": {
         "Possible Cause": "1. The network between two devices is abnormal. For example, the network port is intermittently disconnected. \r\n2. The peer process exits unexpectedly in advance. As a result, the local end cannot receive the response from the peer end. \r\n3.The hardware of the HBM or UB chip processing module of either device is abnormal.",
-        "Solution": "1. Check whether the network devices between the two ends are abnormal. Generally, packet loss occurs due to intermittent disconnection of the port. If the ping test fails, check whether the port is linkdown or the network configuration is incorrect.\r\n2. Check whether the peer process exits first. If yes, check the reason why the process exit.\r\n3.Use the RAS fault check mechanism to check whether the hardware of the HBM or UB chip processing module of either device is abnormal.If the hardware is abnormal, contact Huawei technical support."
+        "Solution": "1. Check whether the network devices between the two ends are abnormal. Generally, packet loss occurs due to intermittent disconnection of the port. If the ping test fails, check whether the port is linkdown or the network configuration is incorrect.\r\n2. Check whether the peer process exits first. If yes, check the reason why the process exit.\r\n3.Use the RAS fault check mechanism to check whether the hardware of the HBM or UB chip processing module of either device is abnormal."
       }
     },
     {
@@ -221,7 +221,7 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Failed to enable listening for the host network adapter socket. Reason: %s",
       "Arglist": "reason",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "The port has been occupied by another process, or the service process is started multiple times on the same device.",
         "Solution": "1. Check whether this port has been occupied by another process. If yes, you can make adjustment using the environment variable HCCL_IF_BASE_PORT and use sysctl -w net.ipv4.ip_local_reserved_ports=****-**** to adjust the scope of reserved ports. \r\n2. Check whether the service process is started multiple times on a device during this service. \r\n3. For detailed troubleshooting guidance, search for the keyword \"EI0019\" on https://www.hiascend.com/document/."
       }
     },
@@ -232,7 +232,7 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Failed to enable listening for the NPU network adapter socket. Reason: %s",
       "Arglist": "reason",
       "suggestion": {
-        "Possible Cause": "N/A",
+        "Possible Cause": "Multiple processes are started on the same device and use the same NPU socket port range.",
         "Solution": "1. Check whether the single-card multi-process scenario is used. If yes: for communication domains initialized using root info, configure the port range using the environment variable HCCL_NPU_SOCKET_PORT_RANGE; for communication domains initialized using a rank table file, HCCL_NPU_SOCKET_PORT_RANGE does not take effect in this mode, configure different device_port values for the same device IP in the rank table file used by each process (the default port 16666 is used when device_port is not configured).\r\n2. For detailed troubleshooting guidance, search for the keyword \"EI0020\" on https://www.hiascend.com/document/."
       }
     }

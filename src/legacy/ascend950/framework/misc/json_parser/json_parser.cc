@@ -41,7 +41,9 @@ HcclResult GetJsonProperty(const nlohmann::json& obj, const char* propName, bool
     } catch (const nlohmann::json::exception& e) {
         RPT_INPUT_ERR(
             true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-            std::vector<std::string>({std::string(propName), propName, "string"}));
+            std::vector<std::string>(
+                {obj.contains(propName) ? obj[propName].dump() : std::string("missing"), propName,
+                 "a valid string value"}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] failed to get property[%s] as string, type error: %s",
             LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(),
@@ -89,7 +91,8 @@ GetJsonPropertyUInt(const nlohmann::json& obj, const char* propName, bool requir
     } catch (const nlohmann::json::exception& e) {
         RPT_INPUT_ERR(
             true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-            std::vector<std::string>({std::string(propName), propName, "uint32"}));
+            std::vector<std::string>(
+                {obj.contains(propName) ? obj[propName].dump() : std::string("missing"), propName, "0 ~ 4294967295"}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] failed to get property[%s] as uint32, type error: %s",
             LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(),
@@ -140,7 +143,9 @@ GetJsonPropertySInt(const nlohmann::json& obj, const char* propName, bool requir
     } catch (const nlohmann::json::exception& e) {
         RPT_INPUT_ERR(
             true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-            std::vector<std::string>({std::string(propName), propName, "int32"}));
+            std::vector<std::string>(
+                {obj.contains(propName) ? obj[propName].dump() : std::string("missing"), propName,
+                 "-2147483648 ~ 2147483647"}));
         HCCL_ERROR(
             "[%s][%s] errNo[0x%016llx] failed to get property[%s] as int32, type error: %s",
             LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(),

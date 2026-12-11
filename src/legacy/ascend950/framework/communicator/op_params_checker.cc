@@ -52,7 +52,7 @@ static void ReportOpTypeErrMsg(const std::string& callName, OpType opType)
 {
     RPT_INPUT_ERR(
         true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-        std::vector<std::string>({callName, opType.Describe(), "opType", "please check opType that is not supported"}));
+        std::vector<std::string>({callName, opType.Describe(), "opType", "a supported opType"}));
     HCCL_ERROR(
         "[%s][%s] unsupported opType [%s].", LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_INVALID_ARGUMENT.c_str(),
         opType.Describe().c_str());
@@ -257,8 +257,8 @@ static void ReportErrMsg(const CollOpParams& opParams, DataType dtype)
     RPT_INPUT_ERR(
         true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
-            {"CheckOpDataTypeByMap", "[" + opParams.opType.Describe() + "][" + dtype.Describe() + "]",
-             "[opType][dataType]", "please check DataType that is not supported"}));
+            {opParams.opType.Describe(), "[" + opParams.opType.Describe() + "][" + dtype.Describe() + "]",
+             "[opType][dataType]", "a supported DataType"}));
     HCCL_ERROR(
         "[%s][%s] opType [%s] with not support data type [%s], please check input "
         "opParam.",
@@ -273,8 +273,7 @@ HcclResult OpParamsChecker::CheckOpDataTypeByMap(const CollOpParams& opParams, c
         RPT_INPUT_ERR(
             true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
             std::vector<std::string>(
-                {"CheckOpDataTypeByMap", opParams.opType.Describe(), "opType",
-                 "please check opType that is not supported"}));
+                {opParams.opType.Describe(), opParams.opType.Describe(), "opType", "a supported opType"}));
         HCCL_ERROR(
             "[%s][%s] invalid opType [%s], please check input opParam.", LOG_KEYWORDS_TASK_EXEC.c_str(),
             LOG_KEYWORDS_INVALID_ARGUMENT.c_str(), opParams.opType.Describe().c_str());

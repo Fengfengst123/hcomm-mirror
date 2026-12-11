@@ -112,7 +112,9 @@ HcclResult RankTableInfo::Check()
             } else {
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-                    std::vector<std::string>({"NA", "NA", "multiple replaced rank is configured"}));
+                    std::vector<std::string>(
+                        {std::to_string(rank.replacedLocalId), "replacedLocalId",
+                         "only one replaced rank is allowed"}));
                 HCCL_ERROR(
                     "[%s][%s] errNo[0x%016llx] multiple replaced rank is configured", LOG_KEYWORDS_INIT_GROUP.c_str(),
                     LOG_KEYWORDS_RANKTABLE_CHECK.c_str(), HCOM_ERROR_CODE(HcclResult::HCCL_E_PARA));

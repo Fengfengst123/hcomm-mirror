@@ -145,7 +145,9 @@ HcclResult TopoInfoReader::ReadEndpoint(const nlohmann::json& edgeInfoJson, Edge
         if (out.localA == out.localB) {
             RPT_INPUT_ERR(
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-                std::vector<std::string>({std::to_string(out.localA), "local_a/local_b", "different local_id"}));
+                std::vector<std::string>(
+                    {"local_a=" + std::to_string(out.localA) + ", local_b=" + std::to_string(out.localB),
+                     "local_a/local_b", "local_a != local_b"}));
             HCCL_ERROR(
                 "[%s][%s] errNo[0x%016llx] local_a[%u] and local_b[%u] can not be the same",
                 LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(),

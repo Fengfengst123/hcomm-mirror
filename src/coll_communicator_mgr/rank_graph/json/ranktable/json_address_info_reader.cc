@@ -191,7 +191,7 @@ HcclResult RankTableReader::ParseBackupAddrs(
     if (!backupAddrJson.is_array()) {
         RPT_INPUT_ERR(
             true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-            std::vector<std::string>({"non-array", kRankTableKeys[RankTableKey::kBackupAddr].name, "array"}));
+            std::vector<std::string>({backupAddrJson.dump(), kRankTableKeys[RankTableKey::kBackupAddr].name, "array"}));
         return HCCL_E_PARA;
     }
     if (backupAddrJson.size() > MAX_VALUE_BACKUP_ADDR_SIZE) {
@@ -206,7 +206,7 @@ HcclResult RankTableReader::ParseBackupAddrs(
         if (!backupAddr.is_string()) {
             RPT_INPUT_ERR(
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-                std::vector<std::string>({"non-string", "backup_addr element", "string"}));
+                std::vector<std::string>({backupAddr.dump(), "backup_addr element", "string"}));
             return HCCL_E_PARA;
         }
         const std::string backupAddrStr = backupAddr.get<std::string>();

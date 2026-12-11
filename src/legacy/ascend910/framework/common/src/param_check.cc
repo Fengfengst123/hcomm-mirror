@@ -210,13 +210,13 @@ HcclResult HcomCheckAlltoAllVExternalMem(
     if (hasSend) {
         RPT_INPUT_ERR(
             sendBuf == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-            std::vector<std::string>({"HcomCheckAlltoAllVExternalMem", "nullptr", "sendBuf", "not nullptr"}));
+            std::vector<std::string>({"AlltoAllV", "nullptr", "sendBuf", "not nullptr"}));
         CHK_PTR_NULL(sendBuf);
     }
     if (hasRecv) {
         RPT_INPUT_ERR(
             recvBuf == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-            std::vector<std::string>({"HcomCheckAlltoAllVExternalMem", "nullptr", "recvBuf", "not nullptr"}));
+            std::vector<std::string>({"AlltoAllV", "nullptr", "recvBuf", "not nullptr"}));
         CHK_PTR_NULL(recvBuf);
     }
     return HCCL_SUCCESS;

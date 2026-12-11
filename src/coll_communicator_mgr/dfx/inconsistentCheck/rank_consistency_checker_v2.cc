@@ -122,7 +122,8 @@ bool RankConsistencyCheckerV2::CompareCrcArrayV2(
                 localArray[i], remoteArray[i]);
             RPT_INPUT_ERR(
                 true, "EI0005", std::vector<std::string>({"ccl_op", "para_name", "local_para", "remote_para"}),
-                std::vector<std::string>({"N/A", name, std::to_string(localArray[i]), std::to_string(remoteArray[i])}));
+                std::vector<std::string>(
+                    {categoryLabel, name, std::to_string(localArray[i]), std::to_string(remoteArray[i])}));
             isDiff = true;
         }
     }
