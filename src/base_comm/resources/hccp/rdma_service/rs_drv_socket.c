@@ -321,7 +321,7 @@ int RsDrvConnect(struct RsConnInfo *conn)
 
     if (ret) {
         errNo = errno;
-        if (errNo == -EISCONN) {
+        if (errNo == EISCONN) {
             goto out;
         }
 
