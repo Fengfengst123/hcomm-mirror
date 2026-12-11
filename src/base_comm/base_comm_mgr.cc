@@ -31,6 +31,7 @@
 #include "hccp_hdc_manager.h"
 #include "rdma_handle_manager.h"
 #include "socket_handle_manager.h"
+#include "socket_manager.h"
 #include "hcomm_adapter_hccp.h"
 
 namespace hcomm {
@@ -112,6 +113,9 @@ static void DeInitResourcesOnReset(int32_t deviceLogicId, uint32_t devPhyId, boo
             deviceLogicId);
     }
 
+    // serverSocketMap 是进程级的 legacy 监听表，不随资源树清理；无论资源树是否已析构，都必须在释放句柄前
+    // 停掉并摘除其中引用本设备句柄的监听 socket，否则监听 socket 后续 StopListen 会访问已释放的句柄
+    Hccl::SocketManager::ServerDeInitByDevPhyId(devPhyId);
     Hccl::RdmaHandleManager::GetInstance().DeInit(devPhyId);
     Hccl::SocketHandleManager::GetInstance().DeInit(devPhyId);
     Hccl::HccpHdcManager::GetInstance().DeInit(deviceLogicId);

@@ -536,6 +536,32 @@ std::unordered_map<PortData, shared_ptr<Socket>>& SocketManager::GetServerSocket
     return serverSocketMap;
 }
 
+void SocketManager::ServerDeInitByDevPhyId(u32 devPhyId)
+{
+    std::lock_guard<std::mutex> lock(socketLock);
+    // 与 ServerInit 的加锁顺序保持一致：先 socketLock，后 socketHandleLock
+    std::vector<SocketHandle> handles = SocketHandleManager::GetInstance().GetHandles(devPhyId);
+    if (handles.empty()) {
+        return;
+    }
+
+    auto& serverSocketMap = SocketManager::GetServerSocketMap();
+    for (auto iter = serverSocketMap.begin(); iter != serverSocketMap.end();) {
+        const shared_ptr<Socket>& serverSocket = iter->second;
+        // 句柄释放后监听 socket 再 StopListen 会访问已释放的句柄，因此命中后先停止监听再摘除
+        if (serverSocket != nullptr
+            && std::find(handles.begin(), handles.end(), serverSocket->GetSocketHandle()) != handles.end()) {
+            HCCL_INFO(
+                "[SocketManager::%s] stop server socket[%s] before releasing socket handle of device[%u]", __func__,
+                serverSocket->Describe().c_str(), devPhyId);
+            serverSocket->Destroy();
+            iter = serverSocketMap.erase(iter);
+        } else {
+            ++iter;
+        }
+    }
+}
+
 bool SocketManager::CheckServerPortListening(const PortData& portData, const uint32_t port) const
 {
     std::lock_guard<std::mutex> lock(socketLock);

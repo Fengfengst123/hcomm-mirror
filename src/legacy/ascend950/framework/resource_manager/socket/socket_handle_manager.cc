@@ -99,6 +99,23 @@ void SocketHandleManager::DestroyAll()
     hccpSocketHandleMap.clear();
 }
 
+std::vector<SocketHandle> SocketHandleManager::GetHandles(u32 devPhyId)
+{
+    std::vector<SocketHandle> handles;
+    std::lock_guard<std::mutex> lock(socketHandleLock);
+    if (devPhyId >= hccpSocketHandleMap.size()) {
+        return handles;
+    }
+    for (const auto& handleMap : hccpSocketHandleMap[devPhyId]) {
+        for (const auto& iterHandle : handleMap) {
+            if (iterHandle.second != nullptr) {
+                handles.push_back(iterHandle.second);
+            }
+        }
+    }
+    return handles;
+}
+
 void SocketHandleManager::DeInit(u32 devPhyId)
 {
     if (destroyed.load()) {

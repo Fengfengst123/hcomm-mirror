@@ -223,6 +223,8 @@ bool HostBuffer::GetSelfOwned() const { return selfOwned; }
 
 void SocketManager::ServerInitAll(hccl::NewRankInfo& rankInfo) { (void)rankInfo; }
 
+void SocketManager::ServerDeInitByDevPhyId(u32 devPhyId) { (void)devPhyId; }
+
 bool SocketManager::CheckServerPortListening(const PortData& portData, const uint32_t port) const
 {
     (void)portData;

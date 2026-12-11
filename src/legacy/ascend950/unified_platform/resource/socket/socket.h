@@ -77,6 +77,11 @@ public:
         return fdHandle;
     }
 
+    SocketHandle GetSocketHandle() const // 供按句柄定位监听 socket 使用
+    {
+        return socketHandle;
+    }
+
     NicType GetNicType() const { return nicType; }
 
     IpAddress GetLocalIp() { return localIp; }

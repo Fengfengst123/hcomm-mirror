@@ -38,6 +38,9 @@ public:
 
     void DeInit(u32 devPhyId);
 
+    // 获取指定物理设备当前持有的全部非空 socket 句柄；设备无句柄时返回空
+    std::vector<SocketHandle> GetHandles(u32 devPhyId);
+
     ~SocketHandleManager();
 
 private:

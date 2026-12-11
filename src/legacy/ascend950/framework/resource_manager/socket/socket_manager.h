@@ -62,6 +62,10 @@ public:
 
     static void ServerInitAll(hccl::NewRankInfo& rankInfo);
 
+    // 设备复位清理：停掉并摘除进程级 serverSocketMap 中引用了指定物理设备 socket 句柄的监听 socket。
+    // serverSocketMap 不随资源树清理，该接口须在释放该设备的 socket 句柄之前调用
+    static void ServerDeInitByDevPhyId(u32 devPhyId);
+
     void ServerDeInit(PortData& localPort) const;
 
     Socket* CreateConnectedSocket(const SocketConfig& socketConfig);

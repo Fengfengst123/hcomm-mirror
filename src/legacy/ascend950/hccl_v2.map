@@ -483,6 +483,7 @@ global:
         "Hccl::SocketManager::RegisterHostListenSocket(Hccl::PortData const&, std::shared_ptr<Hccl::Socket>) const";
         "Hccl::SocketManager::RegisterHostListenSocket(Hccl::PortData const&, std::shared_ptr<Hccl::Socket>)";
         "Hccl::SocketManager::ServerDeInit(Hccl::PortData&) const";
+        "Hccl::SocketManager::ServerDeInitByDevPhyId(unsigned int)";
         "Hccl::SocketManager::ServerInitAll(hccl::NewRankInfo&)";
         "Hccl::SocketManager::ServerListen(Hccl::SocketConfig const&)";
         "Hccl::SocketManager::SetDeviceServerListenPortMap(std::shared_ptr<std::unordered_map<unsigned int, std::unordered_map<Hccl::IpAddress, unsigned int, std::hash<Hccl::IpAddress>, std::equal_to<Hccl::IpAddress>, std::allocator<std::pair<Hccl::IpAddress const, unsigned int> > >, std::hash<unsigned int>, std::equal_to<unsigned int>, std::allocator<std::pair<unsigned int const, std::unordered_map<Hccl::IpAddress, unsigned int, std::hash<Hccl::IpAddress>, std::equal_to<Hccl::IpAddress>, std::allocator<std::pair<Hccl::IpAddress const, unsigned int> > > > > > > const&)";
