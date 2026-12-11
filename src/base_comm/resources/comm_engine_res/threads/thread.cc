@@ -431,13 +431,16 @@ HcclResult FreeThreads(const ThreadHandle* threads, uint32_t threadNum, aclrtBin
 
     // 先销毁 device 侧线程（将其从守护线程轮询列表 threads_ 移除），再释放 host 侧 SQ/CQ 资源，
     // 避免守护线程在 CQ 已释放后仍对其发起查询导致「参数无效」报错。
-    if (hcomm::ProcessExitFlag::IsExiting()) {
-        // 跳过kernel下发；置位由 atexit 回调保证（注册于 CreateThread）
-        HCCL_INFO(
-            "[%s] Process exiting, skip kernel launch destroy, deviceThreadNum[%u].", __func__,
-            static_cast<uint32_t>(deviceHandles.size()));
-    } else if (!deviceHandles.empty()) {
-        CHK_RET(AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy(deviceHandles.data(), deviceHandles.size(), binHandle));
+    if (!deviceHandles.empty()) {
+        auto launchThreadDestroy = [binHandle, &deviceHandles]() {
+            return AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy(
+                deviceHandles.data(), deviceHandles.size(), binHandle);
+        };
+        HcclResult launchRet = hcomm::LaunchTeardownKernel(launchThreadDestroy);
+        CHK_PRT_RET(
+            launchRet != HCCL_SUCCESS,
+            HCCL_ERROR("[%s] thread destroy kernel launch failed, ret[0x%llx].", __func__, HCCL_ERROR_CODE(launchRet)),
+            launchRet);
     }
     HCCL_INFO("[%s] %u threads freed successfully.", __func__, threadNum);
     return HCCL_SUCCESS;

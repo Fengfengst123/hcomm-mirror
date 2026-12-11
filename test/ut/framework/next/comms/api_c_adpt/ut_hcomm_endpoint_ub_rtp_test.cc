@@ -438,6 +438,8 @@ TEST_F(AicpuUbRtpEndpointTest, Ut_HcommEndpointGetListenPort_When_StartListenFai
 
 // 捕获 SyncUbLocMemToEpTable 的 (op,addr,size,tokenId,tokenValue)（tablePtr 不参与断言）
 static std::vector<std::tuple<EpMemTableOp, uint64_t, uint64_t, uint32_t, uint32_t>> g_unregSyncCalls;
+// 假表地址：表存在语义（valid 非 0 指针进 LaunchEpMemTableDestroy/REMOVE 下发）
+constexpr uint64_t UT_FAKE_TABLE_ADDR = 0x5A5A0000U;
 
 class AicpuUbRtpMemUnregSyncTest : public testing::Test {
 protected:
@@ -449,16 +451,24 @@ protected:
     {
         std::cout << "A Test case in AicpuUbRtpMemUnregSyncTest SetUP" << std::endl;
         g_unregSyncCalls.clear();
-        // 仅桩表地址 init（0=无表哨兵，下游 ptr!=0 守卫全跳过）。SyncUbLocMemToEpTable 特意不预桩：
-        // mockcpp 先注册的 .stubs() 优先，预桩会遮蔽用例内的捕获/失败桩（同上方 910B 桩注释先例）
+        // 表存在语义：init 回写非 0 表地址，REMOVE/DESTROY 正常下发（表为 0 时同步必败，见 ep_mem_table_launch.cc）
         MOCKER(hcomm::LaunchEpMemTableInit).stubs().will(invoke(+[](uint64_t& outTablePtr) -> HcclResult {
-            outTablePtr = 0;
+            outTablePtr = UT_FAKE_TABLE_ADDR;
             return HCCL_SUCCESS;
         }));
+        MOCKER(hcomm::LaunchEpMemTableDestroy).stubs().will(returnValue(HCCL_SUCCESS));
+        MOCKER(hrtGetDevice).stubs().will(invoke(+[](int32_t* deviceId) -> HcclResult {
+            *deviceId = 0;
+            return HCCL_SUCCESS;
+        }));
+        // SyncUbLocMemToEpTable 特意不预桩：
+        // mockcpp 先注册的 .stubs() 优先，预桩会遮蔽用例内的捕获/失败桩（同上方 910B 桩注释先例）
     }
 
     virtual void TearDown()
     {
+        // 用例可能置位 teardown 失败标记（hrtGetDevice mock 仍生效，清 device 0 槽）
+        hcomm::ResetTeardownKernelFailed();
         GlobalMockObject::verify();
         GlobalMockObject::reset();
         // 退出标志为进程级全局态，置位用例结束即复位，防污染同二进制其它用例

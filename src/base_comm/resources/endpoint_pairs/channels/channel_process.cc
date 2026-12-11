@@ -1405,13 +1405,16 @@ HcclResult ChannelProcess::ChannelDestroy(const ChannelHandle* channels, uint32_
     }
 
     if (!deviceHandles.empty() && binHandle != nullptr) {
-        if (ProcessExitFlag::IsExiting()) {
-            HCCL_INFO(
-                "[%s] Process exiting, skip channel destroy kernel, deviceChannelNum[%u].", __func__,
-                static_cast<uint32_t>(deviceHandles.size()));
-        } else {
-            CHK_RET(ChannelKernelDestroy(deviceHandles.data(), deviceHandles.size(), binHandle));
-        }
+        auto launchChannelDestroy = [&deviceHandles, binHandle]() {
+            return ChannelKernelDestroy(deviceHandles.data(), deviceHandles.size(), binHandle);
+        };
+        HcclResult launchRet = LaunchTeardownKernel(launchChannelDestroy);
+        CHK_PRT_RET(
+            launchRet != HCCL_SUCCESS,
+            HCCL_ERROR(
+                "[ChannelProcess::%s] channel destroy kernel launch failed, ret[0x%llx].", __func__,
+                HCCL_ERROR_CODE(launchRet)),
+            launchRet);
     }
     HCCL_INFO("[ChannelProcess::%s] SUCCESS.", __func__);
     return HCCL_SUCCESS;

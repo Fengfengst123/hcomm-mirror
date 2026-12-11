@@ -15,6 +15,7 @@
 #include "ep_mem_table_launch.h"
 #include "local_ub_rma_buffer.h"
 #include "log.h"
+#include "adapter_rts_common.h"
 
 namespace hcomm {
 
@@ -34,16 +35,13 @@ HcclResult UbDeviceEndpointBase::ReleaseDevEpMemTable()
     if (devEpMemTablePtr_ == 0) {
         return HCCL_SUCCESS;
     }
-    if (ProcessExitFlag::IsExiting()) {
-        // 退出期（不销毁通信域直接退出进程的析构链）：runtime 资源不稳定期下发 destroy kernel
-        // 会 core，跳过下发；表内存由进程退出统一回收，此处仅清 host 侧表地址
-        HCCL_INFO(
-            "[%s] process exiting, skip destroy kernel, tablePtr[0x%llx] reclaimed at process exit", __func__,
-            devEpMemTablePtr_);
-        devEpMemTablePtr_ = 0;
-        return HCCL_SUCCESS;
+    auto launchTableDestroy = [this]() {
+        return LaunchEpMemTableDestroy(devEpMemTablePtr_);
+    };
+    HcclResult ret = LaunchTeardownKernel(launchTableDestroy);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] ep mem table destroy kernel launch failed, ret[0x%llx].", __func__, HCCL_ERROR_CODE(ret));
     }
-    HcclResult ret = LaunchEpMemTableDestroy(devEpMemTablePtr_);
     devEpMemTablePtr_ = 0;
     return ret;
 }
@@ -62,18 +60,15 @@ HcclResult UbDeviceEndpointBase::OnLocalMemRegistered(void* memHandle)
 
 HcclResult UbDeviceEndpointBase::OnLocalMemUnregistered(uint64_t addr, uint64_t size)
 {
-    if (ProcessExitFlag::IsExiting()) {
-        // 退出期（~CollCommMgr→~EndpointMgr→~TaggedMemMap 兜底注销链）：runtime 资源不稳定期
-        // 下发 REMOVE kernel 会 core，跳过下发；host 账本已由 HcommMemUnreg 主流程摘除，
-        // device 表残留条目随进程退出回收
-        HCCL_INFO(
-            "[%s] process exiting, skip REMOVE kernel, addr[0x%llx] size[0x%llx] reclaimed at process exit", __func__,
-            addr, size);
-        return HCCL_SUCCESS;
-    }
-    // 严格同步：host 账本已摘除即无条件 REMOVE；纯值入参（对象可能已被 mgr 注销析构）。
-    // 同 (addr,size) 重复注册由表内 refcount 聚合，归零才删条目；原 IsRangeRegistered 启发式已删除。
-    // REMOVE 仅消费 addr/size，token 字段填 0（kernel 侧忽略）
-    return SyncUbLocMemToEpTable(devEpMemTablePtr_, EpMemTableOp::REMOVE, addr, size, 0, 0);
+    // host 账本已摘除即无条件 REMOVE；进程退出或销毁 kernel 失败时跳过下发
+    // （device 表残留条目随 device reset/进程退出回收）。
+    auto launchTableRemove = [this, addr, size]() {
+        return SyncUbLocMemToEpTable(devEpMemTablePtr_, EpMemTableOp::REMOVE, addr, size, 0, 0);
+    };
+    HcclResult ret = LaunchTeardownKernel(launchTableRemove);
+    CHK_PRT_RET(
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR("[%s] ep mem table REMOVE kernel launch failed, ret[0x%llx].", __func__, HCCL_ERROR_CODE(ret)), ret);
+    return HCCL_SUCCESS;
 }
 } // namespace hcomm

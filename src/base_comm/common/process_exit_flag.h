@@ -12,6 +12,9 @@
 #define HCOMM_PROCESS_EXIT_FLAG_H
 
 #include <atomic>
+#include <cstdint>
+#include <functional>
+#include "hccl_types.h"
 
 namespace hcomm {
 
@@ -26,6 +29,9 @@ public:
 private:
     static std::atomic<bool>& Ref();
 };
+
+void ResetTeardownKernelFailed();
+HcclResult LaunchTeardownKernel(const std::function<HcclResult()>& launch);
 
 } // namespace hcomm
 #endif // HCOMM_PROCESS_EXIT_FLAG_H

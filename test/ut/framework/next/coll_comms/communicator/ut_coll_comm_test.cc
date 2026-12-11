@@ -38,6 +38,7 @@
 #include "hcomm_team_c_adpt.h"
 #include "hccl/hccl_channel.h"
 #include "hccl/hccl_comm.h"
+#include "common/process_exit_flag.h"
 #include "my_rank.h"
 #include "coll_comm.h"
 #include "coll_comm_mgr.h"
@@ -405,8 +406,35 @@ TEST_F(TestCollComm, test_clean_success_and_idempotent)
     EXPECT_EQ(ret, HCCL_SUCCESS);
 }
 
+TEST_F(TestCollComm, Ut_Init_When_FullModeSuccess_Expect_ResetTeardownKernelFailed)
+{
+    MOCKER(hrtGetDevice).stubs().will(invoke(+[](int32_t* deviceId) -> HcclResult {
+        *deviceId = 0;
+        return HCCL_SUCCESS;
+    }));
+    (void)hcomm::LaunchTeardownKernel([]() {
+        return HCCL_E_INTERNAL;
+    }); // 置位失败标记
+    MOCKER_CPP(&hccl::CollComm::InitFullMode).stubs().will(returnValue(HCCL_SUCCESS));
+
+    hccl::CollComm coll(nullptr, 0, "ut_init_full", hccl::ManagerCallbacks{});
+    HcclResult ret = coll.Init(nullptr, nullptr, HcclMem{}, 0);
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    uint32_t calls = 0;
+    EXPECT_EQ(
+        hcomm::LaunchTeardownKernel([&calls]() {
+            ++calls;
+            return HCCL_SUCCESS;
+        }),
+        HCCL_SUCCESS);
+    EXPECT_EQ(calls, 1U); // Init 已复位：正常下发
+}
 TEST_F(TestCollComm, test_resume_fail_invalid_and_resume_success)
 {
+    MOCKER(hrtGetDevice).stubs().will(invoke(+[](int32_t* deviceId) -> HcclResult {
+        *deviceId = 0;
+        return HCCL_SUCCESS;
+    }));
     std::unique_ptr<CollComm> coll_
         = std::make_unique<CollComm>(nullptr, 0u, std::string("ut_test"), hccl::ManagerCallbacks{});
     coll_->commStatus_ = HcclCommStatus::HCCL_COMM_STATUS_INVALID;
@@ -428,10 +456,21 @@ TEST_F(TestCollComm, test_resume_fail_invalid_and_resume_success)
     coll_->myRank_
         = std::make_shared<MyRank>(binHandle, 0, coll_->GetCommConfig(), ManagerCallbacks(), nullptr, nullptr);
 
+    (void)hcomm::LaunchTeardownKernel([]() {
+        return HCCL_E_INTERNAL;
+    }); // 置位失败标记
     ret = coll_->Resume();
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_EQ(coll_->commStatus_, HcclCommStatus::HCCL_COMM_STATUS_READY);
     EXPECT_FALSE(coll_->isCleaned_);
+    uint32_t calls = 0;
+    EXPECT_EQ(
+        hcomm::LaunchTeardownKernel([&calls]() {
+            ++calls;
+            return HCCL_SUCCESS;
+        }),
+        HCCL_SUCCESS);
+    EXPECT_EQ(calls, 1U); // Resume 已复位：正常下发
 }
 
 TEST_F(TestCollComm, Ut_Resume_When_CommEngineResMgrNullptr_Expect_SkipResetCommLocalNotifiesAndSuccess)

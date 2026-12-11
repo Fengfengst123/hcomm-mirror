@@ -124,6 +124,8 @@ public:
     }
     void TearDown() override
     {
+        // 防 teardown 失败标记跨用例残留（hrtGetDevice mock 仍生效时清 device 0 槽）
+        hcomm::ResetTeardownKernelFailed();
         BaseInit::TearDown();
         GlobalMockObject::verify();
     }
@@ -492,6 +494,43 @@ TEST_F(TestHcclThread, Ut_HcommThreadFree_When_ProcessExiting_MixedBatch_Expect_
     EXPECT_EQ(ret, HCCL_SUCCESS);
     EXPECT_FALSE(g_destroyCalled);              // 退出期 kernel 未下发
     EXPECT_EQ(SpyThreadForFree::aliveCount, 0); // 批次内全部 host 侧线程照常释放
+}
+
+TEST_F(TestHcclThread, Ut_HcommThreadFree_When_TeardownFailedFlagSet_Expect_SkipKernelLaunchAndReleaseHost)
+{
+    bool isDeviceSide{false};
+    MOCKER(GetRunSideIsDevice).stubs().with(outBound(isDeviceSide)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
+    MOCKER(hrtGetDevice).stubs().will(invoke(+[](int32_t* deviceId) -> HcclResult {
+        *deviceId = 0;
+        return HCCL_SUCCESS;
+    }));
+
+    hcomm::ResetTeardownKernelFailed(); // 防御性复位，隔离同进程其他用例的标志残留
+    SpyThreadForFree::aliveCount = 0;
+    g_destroyCalled = false;
+
+    auto spyThread = std::make_shared<SpyThreadForFree>();
+    ThreadHandle hostHandle = reinterpret_cast<ThreadHandle>(spyThread.get());
+    ThreadHandle deviceHandle = hostHandle + 0x1000;
+
+    ASSERT_EQ(SaveThreads(std::vector<std::shared_ptr<Thread>>{spyThread}), HCCL_SUCCESS);
+    ASSERT_EQ(FillThreadD2HMap(&deviceHandle, &hostHandle, 1), HCCL_SUCCESS);
+    spyThread.reset();
+    EXPECT_EQ(SpyThreadForFree::aliveCount, 1);
+
+    MOCKER_CPP(&AicpuThreadLaunchMgr::ThreadKernelLaunchDestroy).stubs().will(invoke(StubThreadKernelLaunchDestroy));
+
+    // 模拟此前同类型 teardown kernel 已下发失败（如 stream abort），标记置位
+    (void)hcomm::LaunchTeardownKernel([]() {
+        return HCCL_E_INTERNAL;
+    }); // 置位失败标记
+    HcommResult ret = HcommThreadFree(&deviceHandle, 1);
+
+    EXPECT_EQ(ret, HCCL_SUCCESS);
+    EXPECT_FALSE(g_destroyCalled);              // kernel 未下发（跳过）
+    EXPECT_EQ(SpyThreadForFree::aliveCount, 0); // host 侧照常释放
+    hcomm::ResetTeardownKernelFailed();         // 立即复位，避免污染同进程后续用例
 }
 
 TEST_F(TestHcclThread, UT_TestHcommThreadAllocWithStream_When_Allocate_WithStream_expect_return_HcclSuccess)

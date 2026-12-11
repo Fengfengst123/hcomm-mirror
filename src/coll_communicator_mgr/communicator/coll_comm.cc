@@ -292,10 +292,13 @@ HcclResult CollComm::Init(void* rankGraph, aclrtBinHandle binHandle, HcclMem ccl
 {
     CHK_RET(CollCommMgr::GetInstance().InitConfigMgr());
     if (IsFullMode()) { // A5和下一代
-        return InitFullMode(rankGraph, binHandle, cclBuffer, opExpansionMode);
-    } else { // A2/A3使用简化版CollComm
-        return InitSimpleMode(rankGraph, binHandle, cclBuffer, opExpansionMode);
+        HcclResult ret = InitFullMode(rankGraph, binHandle, cclBuffer, opExpansionMode);
+        if (ret == HCCL_SUCCESS) {
+            hcomm::ResetTeardownKernelFailed();
+        }
+        return ret;
     }
+    return InitSimpleMode(rankGraph, binHandle, cclBuffer, opExpansionMode);
 }
 
 HcclResult
@@ -1665,6 +1668,7 @@ HcclResult CollComm::Clean()
 
 HcclResult CollComm::Resume()
 {
+    hcomm::ResetTeardownKernelFailed();
     {
         std::lock_guard<std::mutex> lock(commMutex_);
         if (commStatus_ == HcclCommStatus::HCCL_COMM_STATUS_INVALID) {

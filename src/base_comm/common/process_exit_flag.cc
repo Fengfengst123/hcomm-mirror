@@ -13,7 +13,9 @@
 #include <atomic>
 #include <cstdlib>
 
+#include "hccl_common.h"
 #include "log.h"
+#include "adapter_rts_common.h"
 
 namespace hcomm {
 
@@ -43,4 +45,52 @@ void ProcessExitFlag::SetExiting() { Ref().store(true); }
 bool ProcessExitFlag::IsExiting() { return Ref().load(); }
 
 void ProcessExitFlag::ResetForTest() { Ref().store(false); }
+
+namespace {
+    std::atomic<bool> g_TeardownFailFlags[MAX_MODULE_DEVICE_NUM + 1];
+
+    uint32_t DeviceSlot()
+    {
+#ifndef CCL_KERNEL_AICPU
+        int32_t deviceId = 0;
+        if (hrtGetDevice(&deviceId) != HCCL_SUCCESS) {
+            return MAX_MODULE_DEVICE_NUM;
+        }
+        return (deviceId >= 0 && static_cast<uint32_t>(deviceId) < MAX_MODULE_DEVICE_NUM) ?
+                   static_cast<uint32_t>(deviceId) :
+                   MAX_MODULE_DEVICE_NUM;
+#else
+        return MAX_MODULE_DEVICE_NUM;
+#endif
+    }
+} // namespace
+
+void ResetTeardownKernelFailed()
+{
+    uint32_t deviceId = DeviceSlot();
+    g_TeardownFailFlags[deviceId].store(false);
+    g_TeardownFailFlags[MAX_MODULE_DEVICE_NUM].store(false);
+}
+
+HcclResult LaunchTeardownKernel(const std::function<HcclResult()>& launch)
+{
+    if (ProcessExitFlag::IsExiting()) {
+        HCCL_INFO("[%s] process exiting, skip teardown kernel.", __func__);
+        return HCCL_SUCCESS;
+    }
+    uint32_t deviceId = DeviceSlot();
+    if (g_TeardownFailFlags[deviceId].load()) {
+        HCCL_INFO("[%s] teardown kernel failed before, skip teardown kernel, deviceId[%u].", __func__, deviceId);
+        return HCCL_SUCCESS;
+    }
+    HcclResult ret = launch();
+    if (ret != HCCL_SUCCESS) {
+        g_TeardownFailFlags[deviceId].store(true);
+        HCCL_ERROR(
+            "[%s] teardown kernel failed, ret[0x%llx], deviceId[%u]; subsequent "
+            "teardown kernels will be skipped until Resume/Init succeeds.",
+            __func__, HCCL_ERROR_CODE(ret), deviceId);
+    }
+    return ret;
+}
 } // namespace hcomm

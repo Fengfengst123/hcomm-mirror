@@ -60,6 +60,9 @@ public:
         registry.ChannelD2HMap().clear();
         registry.ChannelH2DMap().clear();
         registry.ChannelDestroyHandleMap().clear();
+        // 用例可能置位 teardown 失败标记（hrtGetDevice mock 仍生效，清 device 0 槽），
+        // 防止残留影响后续用例/其它 fixture
+        hcomm::ResetTeardownKernelFailed();
         TestHcommCAdptBase::TearDown();
     }
 };
@@ -171,6 +174,9 @@ public:
             *deviceId = 0;
             return HCCL_SUCCESS;
         }));
+        // 隔离设备级 teardown 失败标记：前序用例（故意造下发失败）可能置位 g_TeardownFailFlags，
+        // 导致后续销毁用例的 kernel 下发被跳过；必须在 hrtGetDevice mock 之后复位（此时才清 device 0 槽）
+        hcomm::ResetTeardownKernelFailed();
         MOCKER(hrtMalloc).stubs().will(invoke(+[](void** ptr, u64 size, bool) -> HcclResult {
             *ptr = std::calloc(1, size);
             return *ptr != nullptr ? HCCL_SUCCESS : HCCL_E_MEMORY;
@@ -305,6 +311,51 @@ TEST_F(TestChannelDestroyLifecycle, EndpointPairDestructorDestroysDeviceChannel)
     }
 
     EXPECT_EQ(kernelCalls_, 1U);
+    CheckHostChannelsRemoved();
+    EXPECT_TRUE(channels_[0].expired());
+    EXPECT_EQ(freedCtxCount_, 1U);
+}
+
+TEST_F(TestChannelDestroyLifecycle, SkipsKernelLaunchWhenTeardownFailedFlagSet)
+{
+    // 模拟此前同类型 teardown kernel 已下发失败（如 stream abort），标记置位
+    (void)hcomm::LaunchTeardownKernel([]() {
+        return HCCL_E_INTERNAL;
+    });
+
+    const auto binHandle = reinterpret_cast<aclrtBinHandle>(1);
+    MOCKER(HcommResMgrInit).stubs().will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+    MOCKER_CPP(&hcomm::AicpuCommEngineBinProc::GetBinHandle).stubs().will(returnValue(binHandle));
+
+    ChannelHandle host = 0;
+    ChannelHandle user = 0;
+    AddChannel(host, user);
+    ASSERT_EQ(channels_.size(), 1U);
+    channels_[0].lock()->GetChannelEntity()->SetDeviceEntityReady();
+
+    {
+        EndpointDesc local{};
+        EndpointDesc remote{};
+        Hccl::RankIpPortMapPtr rankIpPortMap;
+        hcomm::EndpointPair endpointPair(local, remote, rankIpPortMap);
+        // 通过现有创建接口登记 owner 句柄，保留真实析构与销毁路径。
+        MOCKER(HcommChannelCreate)
+            .expects(exactly(1))
+            .with(mockcpp::any(), eq(COMM_ENGINE_AICPU_TS), mockcpp::any(), eq(1U), outBoundP(&user, sizeof(user)))
+            .will(returnValue(static_cast<HcommResult>(HCCL_SUCCESS)));
+        HcommChannelDesc desc{};
+        ChannelHandle createdHost = 0;
+        ChannelHandle createdUser = 0;
+        ASSERT_EQ(
+            endpointPair.CreateChannel(
+                reinterpret_cast<EndpointHandle>(1), COMM_ENGINE_AICPU_TS, 0, &desc, &createdHost, &createdUser),
+            HCCL_SUCCESS);
+        EXPECT_EQ(createdHost, host);
+        EXPECT_EQ(createdUser, user);
+    }
+
+    // 标记置位 → kernel 桩调用次数为 0（跳过 device 侧下发），host 侧照常摘除并释放
+    EXPECT_EQ(kernelCalls_, 0U);
     CheckHostChannelsRemoved();
     EXPECT_TRUE(channels_[0].expired());
     EXPECT_EQ(freedCtxCount_, 1U);
@@ -508,6 +559,8 @@ public:
             *deviceId = 0;
             return HCCL_SUCCESS;
         }));
+        // 隔离设备级 teardown 失败标记：须在 hrtGetDevice mock 之后复位，否则清的是兜底槽而非 device 0 槽
+        hcomm::ResetTeardownKernelFailed();
         MOCKER(hrtGetDeviceRefresh).stubs().will(invoke(+[](s32* deviceLogicId) -> HcclResult {
             *deviceLogicId = 0;
             return HCCL_SUCCESS;
@@ -631,8 +684,7 @@ TEST_F(TestEndpointDestroyWithTable, Ut_When_DestroyEndpointWithLeftoverChannel_
     EXPECT_LT(kernelDestroySeq_, tableDestroySeq_);
 }
 
-// 尽力销毁语义：channel kernel 销毁失败仅 WARNING，不阻塞 host 侧摘除与删表（检视意见 199405736）
-TEST_F(TestEndpointDestroyWithTable, Ut_When_LeftoverChannelKernelDestroyFails_Expect_TableStillReleased)
+TEST_F(TestEndpointDestroyWithTable, Ut_When_LeftoverChannelKernelDestroyFails_Expect_TableDestroySkipped)
 {
     EndpointHandle epHandle = nullptr;
     ASSERT_EQ(CreateUbRtpEndpoint(epHandle), HCCL_SUCCESS);
@@ -643,11 +695,11 @@ TEST_F(TestEndpointDestroyWithTable, Ut_When_LeftoverChannelKernelDestroyFails_E
     kernelResult_ = HCCL_E_RUNTIME;
 
     EXPECT_EQ(HcommEndpointDestroy(epHandle), HCCL_SUCCESS);
-    // host 侧对象无条件摘除（RemoveSingleChannel 语义），表仍无条件释放
-    EXPECT_TRUE(leftoverChannel_.expired());
+    // host 侧账本摘除（RemoveSingleChannel 语义），channel 对象照常释放
     EXPECT_TRUE(hcomm::ChannelProcess::GetAliveChannels(epHandle).empty());
-    EXPECT_EQ(tableDestroyCalls_, 1U);
-    EXPECT_EQ(destroyedTablePtr_, UT_FAKE_TABLE_ADDR);
+    EXPECT_TRUE(leftoverChannel_.expired());
+    // channel 失败已置位设备标记：同设备 table destroy kernel 跳过
+    EXPECT_EQ(tableDestroyCalls_, 0U);
 }
 
 // 退出期销毁：进程退出标志置位后销毁有表 endpoint——ReleaseDevEpMemTable 退出期守卫命中，
@@ -1233,6 +1285,8 @@ public:
             *deviceId = 0;
             return HCCL_SUCCESS;
         }));
+        // 隔离设备级 teardown 失败标记：须在 hrtGetDevice mock 之后复位，否则清的是兜底槽而非 device 0 槽
+        hcomm::ResetTeardownKernelFailed();
     }
 
     void TearDown() override

@@ -72,6 +72,7 @@ set(src_to_test_list
     coll_comms/communicator/op_group_queue_mgr/ut_op_group_queue_mgr.cc
     comms/endpoint_pairs/channels/ut_channel_process_test.cc
     comms/endpoint_pairs/channels/ut_channel_roce_factory.cc
+    comms/common/ut_launch_teardown_kernel_test.cc
     coll_comms/communicator/aicpu/ut_aicpu_indop_process_test.cc
     host/ut_host_roce_local_mem_refresh.cc
     host/ut_cpu_roce_endpoint.cc

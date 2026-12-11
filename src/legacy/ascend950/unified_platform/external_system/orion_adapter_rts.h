@@ -396,4 +396,8 @@ HcclResult HrtDisableP2P(u32 deviceLogicId, u32 devicePhyId);
 HcclResult HrtGetP2PStatus(u32 deviceLogicId, u32 devicePhyId, uint32_t* status);
 } // namespace Hccl
 
+namespace hcomm {
+void ResetTeardownKernelFailed();
+} // namespace hcomm
+
 #endif // HCCL_ADAPTER_RTS_H

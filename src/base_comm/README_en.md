@@ -207,6 +207,10 @@ Exceptions (require review and registration in this README):
   and the endpoint-destruction chain when the process exits without destroying
   communication domains: at exit the REMOVE/destroy kernel is skipped (host bookkeeping
   still runs) and residual device-table entries are reclaimed at process exit.
+- Teardown-kernel failure flag (`g_TeardownFailFlags`) — after a teardown kernel launch fails, later launches are skipped
+  (no repeated retries, no log spam). Controlled per device, without type split: any failed
+  teardown launch sets the device's failure flag, and all later teardown launches on that
+  device (channel/thread/mem-table) are skipped; reset by a successful Resume or Init.
 
 #### R2 No re-entry via narrow accessors during construction (deadlock red line)
 

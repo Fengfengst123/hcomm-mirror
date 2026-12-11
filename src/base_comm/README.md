@@ -165,6 +165,10 @@ base_comm 内不得再新增 Meyers 单例 / 函数级 static 对象 / 文件级
   退出进程时 `~CollCommMgr → ~EndpointMgr → ~TaggedMemMap` 兜底注销链与 endpoint 销毁链上的
   表 kernel 下发：退出期跳过 REMOVE/destroy kernel（host 账本照常清理），device 表残留条目
   由进程退出回收。
+- teardown kernel 失败标记（`g_TeardownFailFlags`）——
+  销毁 kernel 下发失败后跳过下发（不再重复尝试，避免刷屏）。按设备全局控制（不分类型）：
+  任一类型销毁 kernel 下发失败即置位该设备失败标记，同设备后续全部销毁 kernel
+  （channel/thread/内存表）跳过下发；Resume 或 Init 成功后复位，恢复正常下发。
 
 #### R2 构造期禁止经窄访问器重入（死锁红线）
 
