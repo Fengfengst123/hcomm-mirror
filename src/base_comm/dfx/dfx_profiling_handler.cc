@@ -166,6 +166,7 @@ void DfxProfilingHandler::SetCachedCclTag()
 uint32_t DfxProfilingHandler::GetTaskTypeValue(TaskParamType taskType) const
 {
     switch (taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -183,6 +184,7 @@ uint32_t DfxProfilingHandler::GetTaskTypeValue(TaskParamType taskType) const
 bool DfxProfilingHandler::IsSkipReportTaskType(TaskParamType taskType) const
 {
     switch (taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -206,6 +208,7 @@ HcclResult DfxProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, M
     FillProfCommonInfo(taskInfo, reporterData);
 
     switch (taskInfo.taskParam_.taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -422,6 +425,7 @@ void DfxProfilingHandler::FillDpuTaskParaDetails(const TaskInfo& taskInfo, Mspro
 {
     const auto& taskPara = taskInfo.taskParam_.taskPara;
     switch (taskInfo.taskParam_.taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
             dpuProfInfo->srcAddr = static_cast<u64>(reinterpret_cast<uintptr_t>(taskPara.DMA.src));

@@ -112,6 +112,83 @@ TEST_F(TaskInfoTest, test_get_task_concise_name)
     EXPECT_EQ(taskInfo.GetTaskConciseName(), "AIK");
 }
 
+// 新增 DPU 任务类型：concise name / GetParaInfo / GetNotifyInfo 三处按类型取参数段
+TEST_F(TaskInfoTest, Ut_DpuTaskTypes_When_NewTypes_Expect_ConciseParaAndNotifyMatched)
+{
+    TaskInfo taskInfo = InitTaskInfo();
+    taskInfo.remoteRank_ = 3;
+
+    // 场景1：各类型映射到自己的 concise name
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE;
+    EXPECT_EQ(taskInfo.GetTaskConciseName(), "DPU_W");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    EXPECT_EQ(taskInfo.GetTaskConciseName(), "DPU_WRN");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    EXPECT_EQ(taskInfo.GetTaskConciseName(), "DPU_TNR");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
+    EXPECT_EQ(taskInfo.GetTaskConciseName(), "DPU_TNW");
+
+    // 场景2：DPU_W 按 ParaDMA 解析
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE;
+    ParaDMA paraDMA{(void*)0xaaaa, (void*)0xbbbb, 0xa, 123, 1, DfxLinkType::ONCHIP};
+    taskInfo.taskParam_.taskPara.DMA = paraDMA;
+    EXPECT_EQ(
+        taskInfo.GetParaInfo(), "src:[0xaaaa], dst:[0xbbbb], size:[0xa], notify id:[123], link "
+                                "type:[DfxLinkType::ONCHIP], remote rank:[3]");
+
+    // DPU_WRN 按 ParaReduce 解析：notifyID 在 Reduce 段，不能按 DMA/Notify 读
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    ParaReduce paraReduce{
+        (void*)0xcccc,
+        (void*)0xdddd,
+        0xb,
+        456,
+        1,
+        DfxLinkType::HCCS,
+        HcclReduceOp::HCCL_REDUCE_SUM,
+        HcclDataType::HCCL_DATA_TYPE_INT32};
+    taskInfo.taskParam_.taskPara.Reduce = paraReduce;
+    EXPECT_EQ(
+        taskInfo.GetParaInfo(), "src:[0xcccc], dst:[0xdddd], size:[0xb], notify id:[456], op:[0], data "
+                                "type:[2], link type:[DfxLinkType::HCCS], remote rank:[3]");
+
+    // DPU_TNR / DPU_TNW 按 ParaNotify 解析
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    taskInfo.taskParam_.taskPara.Notify.notifyID = 123;
+    taskInfo.taskParam_.taskPara.Notify.value = 0xa;
+    EXPECT_EQ(taskInfo.GetParaInfo(), "notify id:[123], value:[10], remote rank:[3]");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
+    EXPECT_EQ(taskInfo.GetParaInfo(), "notify id:[123], value:[10], remote rank:[3]");
+
+    // 场景3：GetNotifyInfo 同样按类型取对应参数段的 notifyID
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE;
+    taskInfo.taskParam_.taskPara.DMA.notifyID = 11;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "11");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_INLINE_WRITE;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "11");
+
+    // WRN 类的 notifyID 在 Reduce 段：若按 Notify 段读会取到 Reduce.src 的低 8 字节
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    taskInfo.taskParam_.taskPara.Reduce.src = (void*)0x7f;
+    taskInfo.taskParam_.taskPara.Reduce.notifyID = 22;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "22");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_WRITE_REDUCE_WITH_NOTIFY;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "22");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    taskInfo.taskParam_.taskPara.Notify.notifyID = 33;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "33");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
+    EXPECT_EQ(taskInfo.GetNotifyInfo(), "33");
+}
+
 TEST_F(TaskInfoTest, test_get_notify_info)
 {
     TaskInfo taskInfo = InitTaskInfo();
@@ -166,6 +243,27 @@ TEST_F(TaskInfoTest, test_get_concise_base_info)
 
     taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
     EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "DPU_TNW(3,123)");
+
+    // 本次新增的 DPU_W / DPU_WRN 也要拼出 (rank,notify id)
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE;
+    taskInfo.taskParam_.taskPara.DMA.notifyID = 7;
+    EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "DPU_W(3,7)");
+
+    taskInfo.taskParam_.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    taskInfo.taskParam_.taskPara.Reduce.notifyID = 8;
+    EXPECT_EQ(taskInfo.GetConciseBaseInfo(), "DPU_WRN(3,8)");
+}
+
+TEST_F(TaskInfoTest, Ut_GetRemoteRankId_When_ChannelHandleValid_Expect_CallbackRank)
+{
+    TaskInfo taskInfo = InitTaskInfo();
+    taskInfo.remoteRank_ = 1;
+    taskInfo.channelHandle_ = 0x1234;
+    taskInfo.getRemoteRankByHandle_ = [](u64 channelHandle) {
+        EXPECT_EQ(channelHandle, 0x1234);
+        return 42;
+    };
+    EXPECT_EQ(taskInfo.GetRemoteRankInfo(false), "42");
 }
 
 TEST_F(TaskInfoTest, test_get_para_ccu)
@@ -318,6 +416,42 @@ TEST_F(TaskInfoTest, Ut_PrintTaskLog_When_TaskTypeNotify_Expect_NoCrash)
     TaskParam taskParam{};
     taskParam.taskType = TaskParamType::TASK_NOTIFY_RECORD;
     taskParam.taskPara.Notify.notifyID = 888;
+    PrintTaskLog(0, 0, taskParam, 0);
+    SUCCEED();
+}
+
+TEST_F(TaskInfoTest, Ut_PrintTaskLog_When_DpuTaskTypeGroup_Expect_NoCrash)
+{
+    TaskParam taskParam{};
+    // 场景1：DPU_W 按 DMA 段打印
+    taskParam.taskType = TaskParamType::TASK_DPU_WRITE;
+    taskParam.taskPara.DMA.src = reinterpret_cast<void*>(0x1234);
+    taskParam.taskPara.DMA.dst = reinterpret_cast<void*>(0x5678);
+    taskParam.taskPara.DMA.size = 1024;
+    taskParam.taskPara.DMA.notifyID = 999;
+    PrintTaskLog(0, 0, taskParam, 0);
+
+    // 场景2：WRN 类按 Reduce 段打印
+    taskParam = TaskParam{};
+    taskParam.taskType = TaskParamType::TASK_WRITE_REDUCE_WITH_NOTIFY;
+    taskParam.taskPara.Reduce.src = reinterpret_cast<void*>(0x1234);
+    taskParam.taskPara.Reduce.dst = reinterpret_cast<void*>(0x5678);
+    taskParam.taskPara.Reduce.size = 1024;
+    taskParam.taskPara.Reduce.notifyID = 999;
+    taskParam.taskPara.Reduce.dataType = HcclDataType::HCCL_DATA_TYPE_INT32;
+    taskParam.taskPara.Reduce.reduceOp = HcclReduceOp::HCCL_REDUCE_SUM;
+    PrintTaskLog(0, 0, taskParam, 0);
+
+    taskParam.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    PrintTaskLog(0, 0, taskParam, 0);
+
+    // 场景3：线程级 notify record / wait
+    taskParam = TaskParam{};
+    taskParam.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    taskParam.taskPara.Notify.notifyID = 777;
+    PrintTaskLog(0, 0, taskParam, 0);
+
+    taskParam.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
     PrintTaskLog(0, 0, taskParam, 0);
     SUCCEED();
 }

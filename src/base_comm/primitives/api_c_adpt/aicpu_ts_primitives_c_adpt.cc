@@ -947,7 +947,25 @@ int32_t HcommWriteNbiOnThread(ThreadHandle thread, ChannelHandle channel, void* 
         src, len);
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
-    return HCCL_E_NOT_SUPPORT;
+
+    CHK_RET(UnwrapThreadHandle(thread));
+    Thread* const threadPtr = ReinterpretAs<Thread*>(thread);
+    CHK_PTR_NULL(threadPtr);
+
+    HcclResult ret = HCCL_SUCCESS;
+    if (threadPtr->EqualToOrGreaterThan950()) {
+        // DPU(THREAD_TYPE_CPU)线程在此提交 SQE，channel 为 host 侧句柄，只透传、由 DPU 侧消费
+        EXCEPTION_CATCH(ret = threadPtr->LocalChannelWriteNbi(channel, dst, src, len), ret = HCCL_E_INTERNAL);
+    } else {
+        ret = HCCL_E_NOT_SUPPORT;
+    }
+    CHK_PRT_RET(
+        ret != HCCL_SUCCESS,
+        HCCL_ERROR(
+            "[%s] FAIL. ret[%d], thread[0x%llx], channel[0x%llx], dst[0x%llx], src[0x%llx], len[%llu].", __func__, ret,
+            thread, channel, dst, src, len),
+        ret);
+    return HCCL_SUCCESS;
 }
 
 int32_t HcommWriteNbi(ChannelHandle channel, void* dst, const void* src, uint64_t len)

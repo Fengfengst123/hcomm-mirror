@@ -148,6 +148,7 @@ void ProfilingHandler::SetCachedCclTag()
 uint32_t ProfilingHandler::GetTaskTypeValue(TaskParamType taskType) const
 {
     switch (taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -168,6 +169,7 @@ void ProfilingHandler::FillTaskAdditionInfo(const TaskInfo& taskInfo, MsprofAddi
     FillProfCommonInfo(taskInfo, reporterData);
 
     switch (taskInfo.taskParam_.taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -384,6 +386,7 @@ void ProfilingHandler::FillDpuTaskParaDetails(const TaskInfo& taskInfo, MsprofDp
 {
     const auto& taskPara = taskInfo.taskParam_.taskPara;
     switch (taskInfo.taskParam_.taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
             dpuProfInfo->srcAddr = ReinterpretAs<u64>(taskPara.DMA.src);
@@ -487,6 +490,7 @@ void ProfilingHandler::GetHCCLReportData(const TaskInfo& taskInfo, HCCLReportDat
     const auto& taskType = taskInfo.taskParam_.taskType;
     const auto& taskPara = taskInfo.taskParam_.taskPara;
     switch (taskType) {
+        case TaskParamType::TASK_DPU_WRITE:
         case TaskParamType::TASK_DPU_INLINE_WRITE:
         case TaskParamType::TASK_DPU_NOTIFY_WAIT:
         case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
@@ -521,6 +525,7 @@ void ProfilingHandler::GetHCCLReportData(const TaskInfo& taskInfo, HCCLReportDat
             hcclReportData.dpuProfInfo.streamId = taskInfo.streamId_;
             hcclReportData.dpuProfInfo.timeStamp = taskInfo.taskParam_.beginTime;
             switch (taskType) {
+                case TaskParamType::TASK_DPU_WRITE:
                 case TaskParamType::TASK_DPU_INLINE_WRITE:
                 case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
                     hcclReportData.dpuProfInfo.srcAddr = ReinterpretAs<u64>(taskPara.DMA.src);

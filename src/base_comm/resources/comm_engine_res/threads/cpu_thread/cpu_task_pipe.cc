@@ -134,14 +134,13 @@ HcclResult CpuTaskPipe::RunLoop()
             continue;
         }
         if (ret != HCCL_SUCCESS) {
-            // 仅 WRITE_REDUCE_WITH_NOTIFY 保证 E_AGAIN 时零 WR 下发、可重放；
-            // 其余 op（如 NotifyRecord/WriteWithNotify）可能已部分下发，重放会重复 notify
-            if (ret == HCCL_E_AGAIN && sqe.opKind == DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY
-                && againRetryCnt_ < DPU_AGAIN_MAX_DRAIN_RETRY) {
-                // WQE 槽位只在 drain/fence 的 WaitForWqeCompletion 里回收，而对应 SQE 排在当前 SQE 之后、
-                // 管道进不去，只 sleep 重放会永久自旋。故重放前先主动 drain 该通道回收 WQE（自带超时），
-                // 让重放有进展；重放次数有上界，drain 失败或超界则按失败回执，交上层处理。
-                const int32_t drainRet = HcommChannelDrainOnThread(0, sqe.u.channelWriteReduceWithNotify.channelHandle);
+            const bool isReplayableOp
+                = (sqe.opKind == DPU_OP_CHANNEL_WRITE_NBI || sqe.opKind == DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY);
+            if (ret == HCCL_E_AGAIN && isReplayableOp && againRetryCnt_ < DPU_AGAIN_MAX_DRAIN_RETRY) {
+                const ChannelHandle channel = (sqe.opKind == DPU_OP_CHANNEL_WRITE_NBI) ?
+                                                  sqe.u.channelWrite.channelHandle :
+                                                  sqe.u.channelWriteReduceWithNotify.channelHandle;
+                const int32_t drainRet = HcommChannelDrainOnThread(0, channel);
                 if (drainRet != HCCL_SUCCESS) {
                     HCCL_ERROR(
                         "[CpuTaskPipe][%s] reclaim WQE by drain failed, ret[%d], taskId[%u]", __func__, drainRet,
@@ -294,6 +293,8 @@ HcclResult CpuTaskPipe::ExecuteByOpKind(const DpuSqe& sqe)
             return ExecuteChannelNotifyWait(sqe.u.channelNotifyWait);
         case DPU_OP_CHANNEL_NOTIFY_RECORD:
             return ExecuteChannelNotifyRecord(sqe.u.channelNotifyRecord);
+        case DPU_OP_CHANNEL_WRITE_NBI:
+            return ExecuteChannelWriteNbi(sqe.u.channelWrite);
         case DPU_OP_CHANNEL_WRITE_WITH_NOTIFY_NBI:
             return ExecuteChannelWriteWithNotifyNbi(sqe.u.channelWriteWithNotify);
         case DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY:
@@ -504,6 +505,17 @@ HcclResult CpuTaskPipe::ExecuteChannelNotifyRecord(const DpuChannelNotifyRecordI
     const int32_t ret = HcommChannelNotifyRecordOnThread(0, info.channelHandle, info.notifyIdx);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[CpuTaskPipe][%s] channel notify record failed, ret[%d]", __func__, ret);
+        return static_cast<HcclResult>(ret);
+    }
+    return HCCL_SUCCESS;
+}
+
+HcclResult CpuTaskPipe::ExecuteChannelWriteNbi(const DpuChannelWriteInfo& info)
+{
+    const int32_t ret = HcommWriteNbiOnThread(
+        0, info.channelHandle, ReinterpretAs<void*>(info.dstAddr), ReinterpretAs<const void*>(info.srcAddr), info.len);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[CpuTaskPipe][%s] channel write nbi failed, ret[%d]", __func__, ret);
         return static_cast<HcclResult>(ret);
     }
     return HCCL_SUCCESS;

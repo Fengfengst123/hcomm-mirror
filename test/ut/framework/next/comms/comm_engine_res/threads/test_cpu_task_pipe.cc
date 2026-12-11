@@ -354,6 +354,17 @@ public:
         BaseInit::TearDown();
         GlobalMockObject::verify();
     }
+
+    // DPU 名片类用例的公共准备：建 950 上的 CPU 线程实体
+    static std::shared_ptr<Thread> MakeFakeCpuEntity(const char* tag, bool& isCpuDeviceThread)
+    {
+        std::shared_ptr<Thread> entity;
+        EXPECT_EQ(
+            HCCL_SUCCESS,
+            MakeCpuDeviceThread(
+                THREAD_TYPE_CPU, tag, 0, static_cast<uint32_t>(DevType::DEV_TYPE_950), isCpuDeviceThread, entity));
+        return entity;
+    }
 };
 
 // ==================== 布局契约 ====================
@@ -1165,12 +1176,13 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithou
     // 各桩 expects(once())：分派错走旁支原语时由 TearDown 的 verify 兜底挂出
     MOCKER(HcommChannelNotifyWaitOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
     MOCKER(HcommChannelNotifyRecordOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+    MOCKER(HcommWriteNbiOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
     MOCKER(HcommWriteWithNotifyNbiOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
     MOCKER(HcommChannelDrainOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
     MOCKER(HcommChannelFenceOnThread).expects(once()).will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
     MOCKER(&Hccl::FlushManager::Flush).expects(once()).will(returnValue(HCCL_SUCCESS));
 
-    // 6 个 channel 级分支一次喂齐：channelHandle 已下沉为各变体首字段（union 同偏移）
+    // 7 个 channel 级分支一次喂齐：channelHandle 已下沉为各变体首字段（union 同偏移）
     const ChannelHandle channel = 0x3000ULL;
     auto pokeChannelSqe = [&mem, channel](uint32_t slot, DpuOpKind opKind, uint32_t taskId) {
         DpuSqe sqe{};
@@ -1185,7 +1197,8 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithou
     pokeChannelSqe(3, DPU_OP_CHANNEL_DRAIN, 14);
     pokeChannelSqe(4, DPU_OP_CHANNEL_FENCE, 15);
     pokeChannelSqe(5, DPU_OP_COMM_FENCE, 16);
-    mem.PokeSqPi(6);
+    pokeChannelSqe(6, DPU_OP_CHANNEL_WRITE_NBI, 17);
+    mem.PokeSqPi(7);
 
     std::atomic<bool> exited{false};
     std::thread runner([&pipe, &exited]() {
@@ -1194,7 +1207,7 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelOpsSqe_Expect_ConsumedWithou
     });
 
     ASSERT_TRUE(WaitUntil([&pipe]() {
-        return pipe.SqMeta()->ci == 6u;
+        return pipe.SqMeta()->ci == 7u;
     }));
     EXPECT_EQ(0u, pipe.CqMeta()->pi); // 成功路径不产生 CQE
     EXPECT_FALSE(exited.load());      // 全部消费后不退出，继续等host驱动
@@ -1222,6 +1235,47 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteReduceAgain_Expect_RetryWithou
     sqe.opKind = DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY;
     sqe.taskId = 21;
     sqe.u.channelWriteReduceWithNotify.channelHandle = 0x3000ULL;
+    mem.PokeSqElem(0, sqe);
+    mem.PokeSqPi(1);
+
+    std::atomic<bool> exited{false};
+    std::thread runner([&pipe, &exited]() {
+        (void)pipe.Run();
+        exited = true;
+    });
+    ThreadJoiner joiner(runner, [&pipe]() {
+        pipe.RequestDestroy();
+    });
+
+    ASSERT_TRUE(WaitUntil([&pipe]() {
+        return pipe.SqMeta()->ci == 1u;
+    }));
+    EXPECT_EQ(0u, pipe.CqMeta()->pi); // E_AGAIN 不得回执失败 CQE
+    EXPECT_FALSE(exited.load());      // 管道线程不得退出
+
+    pipe.RequestDestroy();
+    runner.join();
+    EXPECT_TRUE(exited.load());
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_WriteNbiAgain_Expect_RetryWithoutExit)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    // 宿主侧 SQ 打满时 channel write 返回 HCCL_E_AGAIN（本次未下发、可重放），
+    // RunLoop 必须先 drain 回收 WQE 再重放当前 SQE，而不是回执失败并退出轮询
+    MOCKER(HcommChannelDrainOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+    MOCKER(HcommWriteNbiOnThread)
+        .expects(exactly(2))
+        .will(returnValue(static_cast<int32_t>(HCCL_E_AGAIN)))
+        .then(returnValue(static_cast<int32_t>(HCCL_SUCCESS)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_NBI;
+    sqe.taskId = 23;
+    sqe.u.channelWrite.channelHandle = 0x4000ULL;
     mem.PokeSqElem(0, sqe);
     mem.PokeSqPi(1);
 
@@ -1356,6 +1410,24 @@ TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteWithNotifyNbiFailed_Exp
     sqe.u.channelWriteWithNotify.srcAddr = 0x2000ULL;
     sqe.u.channelWriteWithNotify.len = 64;
     sqe.u.channelWriteWithNotify.notifyIdx = 5;
+    RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
+}
+
+TEST_F(TestCpuTaskPipe, Ut_TaskPipe_Run_When_ChannelWriteNbiFailed_Expect_InternalCqe)
+{
+    FakeDputag mem;
+    CpuTaskPipe pipe;
+    ASSERT_EQ(HCCL_SUCCESS, pipe.Init(mem.Layout()));
+
+    MOCKER(HcommWriteNbiOnThread).stubs().will(returnValue(static_cast<int32_t>(HCCL_E_INTERNAL)));
+
+    DpuSqe sqe{};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_NBI;
+    sqe.taskId = 17;
+    sqe.u.channelWrite.channelHandle = 0x3000ULL;
+    sqe.u.channelWrite.dstAddr = 0x1000ULL;
+    sqe.u.channelWrite.srcAddr = 0x2000ULL;
+    sqe.u.channelWrite.len = 64;
     RunSqeExpectErrorCqe(mem, pipe, sqe, HCCL_E_INTERNAL);
 }
 
@@ -2195,6 +2267,117 @@ TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyShmAddr_When_IdxAndNamecard_Expect_Ad
     // 越界下标两侧同判参数错误
     EXPECT_EQ(HCCL_E_PARA, entity->GetNotifyDevShmAddr(NOTIFY_TEST_NUM, shmAddr));
     EXPECT_EQ(HCCL_E_PARA, entity->GetNotifyHostShmAddr(NOTIFY_TEST_NUM, shmAddr));
+
+    EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
+}
+
+// 名片初始化失败路径：SQ 描述非法 -> 名片不就绪、提交器未初始化；shmem 地址未设 -> 取值报错
+TEST_F(TestCpuTaskPipe, Ut_DpuEntity_Namecard_When_DescInvalidOrShmAddrUnset_Expect_ErrCode)
+{
+    FakeDputag mem;
+    bool isCpuDeviceThread = false;
+    uint64_t shmAddr = 0;
+    uint8_t devShmem[NOTIFY_TEST_NUM] = {0};
+    uint8_t hostShmem[NOTIFY_TEST_NUM] = {0};
+
+    // 场景1：SQ 描述非法
+    auto badSqEntity = MakeFakeCpuEntity("comm_badsq", isCpuDeviceThread);
+    ASSERT_TRUE(isCpuDeviceThread);
+    auto* badSqCpu = static_cast<CpuDeviceThread*>(badSqEntity.get());
+    badSqCpu->SetQueueNamecard(
+        QueueDescriptor{}, mem.CqDesc(), NOTIFY_TEST_NUM, reinterpret_cast<uint64_t>(hostShmem),
+        reinterpret_cast<uint64_t>(devShmem), nullptr);
+    // 名片不能进入「已就绪」，否则后续提交恒失败且无恢复路径
+    EXPECT_FALSE(badSqCpu->IsNamecardReady());
+    EXPECT_EQ(0u, badSqCpu->GetNotifyNum());
+    // 提交器没被初始化，数据面提交直接失败
+    EXPECT_EQ(HCCL_E_INTERNAL, badSqEntity->LocalCommFence());
+    EXPECT_TRUE(EraseCpuDeviceThread(reinterpret_cast<ThreadHandle>(badSqEntity.get())));
+
+    // 场景2：notify 容量已登记但两个 shmem 地址都没给，合法下标也要报内部错误，不能返回野地址
+    auto noAddrEntity = MakeFakeCpuEntity("comm_noaddr", isCpuDeviceThread);
+    ASSERT_TRUE(isCpuDeviceThread);
+    auto* noAddrCpu = static_cast<CpuDeviceThread*>(noAddrEntity.get());
+    noAddrCpu->SetQueueNamecard(mem.SqDesc(), mem.CqDesc(), NOTIFY_TEST_NUM, 0, 0, nullptr);
+    EXPECT_TRUE(noAddrCpu->IsNamecardReady());
+    EXPECT_EQ(HCCL_E_INTERNAL, noAddrEntity->GetNotifyDevShmAddr(0, shmAddr));
+    EXPECT_EQ(HCCL_E_INTERNAL, noAddrEntity->GetNotifyHostShmAddr(0, shmAddr));
+    EXPECT_EQ(HCCL_E_PARA, noAddrEntity->GetNotifyDevShmAddr(NOTIFY_TEST_NUM, shmAddr));
+    EXPECT_EQ(HCCL_E_PARA, noAddrEntity->GetNotifyHostShmAddr(NOTIFY_TEST_NUM, shmAddr));
+    EXPECT_TRUE(EraseCpuDeviceThread(reinterpret_cast<ThreadHandle>(noAddrEntity.get())));
+}
+
+// 名片正常路径：UpdateNotifyInfo 刷新地址/容量；提交 NBI / WRN 时 SQE 字段与 taskId 递增
+TEST_F(TestCpuTaskPipe, Ut_DpuEntity_NotifyInfoAndSubmit_When_Normal_Expect_FieldsMatched)
+{
+    FakeDputag mem;
+    bool isCpuDeviceThread = false;
+    uint64_t shmAddr = 0;
+
+    // 场景1：UpdateNotifyInfo 登记 4 个 notify 后收缩到 2 个
+    auto upEntity = MakeFakeCpuEntity("comm_upd", isCpuDeviceThread);
+    ASSERT_TRUE(isCpuDeviceThread);
+    auto* upCpu = static_cast<CpuDeviceThread*>(upEntity.get());
+    upCpu->SetQueueNamecard(mem.SqDesc(), mem.CqDesc(), 0, 0, 0, nullptr);
+    ASSERT_TRUE(upCpu->IsNamecardReady());
+    uint8_t devShmem[4] = {0};
+    uint8_t hostShmem[4] = {0};
+    uint32_t notifyIds[4] = {10U, 11U, 12U, 13U};
+    upCpu->UpdateNotifyInfo(4, reinterpret_cast<uint64_t>(hostShmem), reinterpret_cast<uint64_t>(devShmem), notifyIds);
+    EXPECT_EQ(4u, upCpu->GetNotifyNum());
+    EXPECT_EQ(HCCL_SUCCESS, upEntity->GetNotifyDevShmAddr(3, shmAddr));
+    EXPECT_EQ(reinterpret_cast<uint64_t>(devShmem + 3), shmAddr);
+    EXPECT_EQ(HCCL_SUCCESS, upEntity->GetNotifyHostShmAddr(3, shmAddr));
+    EXPECT_EQ(reinterpret_cast<uint64_t>(hostShmem + 3), shmAddr);
+    EXPECT_EQ(HCCL_E_PARA, upEntity->GetNotifyDevShmAddr(4, shmAddr));
+    uint32_t notifyId = 0;
+    EXPECT_EQ(HCCL_SUCCESS, upEntity->GetDfxNotifyId(2, notifyId));
+    EXPECT_EQ(12U, notifyId);
+    // 再刷一次：容量收缩后按下标判越界
+    upCpu->UpdateNotifyInfo(2, reinterpret_cast<uint64_t>(hostShmem), reinterpret_cast<uint64_t>(devShmem), notifyIds);
+    EXPECT_EQ(2u, upCpu->GetNotifyNum());
+    EXPECT_EQ(HCCL_E_PARA, upEntity->GetNotifyDevShmAddr(2, shmAddr));
+    EXPECT_TRUE(EraseCpuDeviceThread(reinterpret_cast<ThreadHandle>(upEntity.get())));
+
+    // 场景2：NBI / WRN 提交后 SQE 字段与序号
+    mem.PokeSqPi(0);
+    mem.PokeSqCi(0);
+    auto wrEntity = MakeFakeCpuEntity("comm_wr", isCpuDeviceThread);
+    ASSERT_TRUE(isCpuDeviceThread);
+    DpuQueueNamecardParam param{};
+    param.cqDesc = mem.CqDesc();
+    param.sqDesc = mem.SqDesc();
+    param.layout = mem.Layout();
+    param.threadHandle = reinterpret_cast<ThreadHandle>(wrEntity.get());
+    ASSERT_EQ(0u, RunDpuQueueNamecardRestore(&param));
+
+    const ChannelHandle channel = 0x5000ULL;
+    void* dst = reinterpret_cast<void*>(0x1100ULL);
+    const void* src = reinterpret_cast<const void*>(0x2200ULL);
+
+    EXPECT_EQ(HCCL_SUCCESS, wrEntity->LocalChannelWriteNbi(channel, dst, src, 128));
+    DpuSqe got = mem.PeekSqElem(0);
+    EXPECT_EQ(static_cast<uint16_t>(DPU_OP_CHANNEL_WRITE_NBI), got.opKind);
+    EXPECT_EQ(channel, got.u.channelWrite.channelHandle);
+    EXPECT_EQ(0x1100ULL, got.u.channelWrite.dstAddr);
+    EXPECT_EQ(0x2200ULL, got.u.channelWrite.srcAddr);
+    EXPECT_EQ(128U, got.u.channelWrite.len);
+    EXPECT_EQ(0u, got.taskId);
+
+    EXPECT_EQ(
+        HCCL_SUCCESS,
+        wrEntity->LocalChannelWriteReduceWithNotify(channel, dst, src, 32, HCOMM_DATA_TYPE_INT32, HCOMM_REDUCE_SUM, 6));
+    got = mem.PeekSqElem(1);
+    EXPECT_EQ(static_cast<uint16_t>(DPU_OP_CHANNEL_WRITE_REDUCE_WITH_NOTIFY), got.opKind);
+    EXPECT_EQ(channel, got.u.channelWriteReduceWithNotify.channelHandle);
+    EXPECT_EQ(0x1100ULL, got.u.channelWriteReduceWithNotify.dstAddr);
+    EXPECT_EQ(0x2200ULL, got.u.channelWriteReduceWithNotify.srcAddr);
+    EXPECT_EQ(32U, got.u.channelWriteReduceWithNotify.count);
+    EXPECT_EQ(static_cast<uint8_t>(HCOMM_DATA_TYPE_INT32), got.u.channelWriteReduceWithNotify.dataType);
+    EXPECT_EQ(static_cast<uint8_t>(HCOMM_REDUCE_SUM), got.u.channelWriteReduceWithNotify.reduceOp);
+    EXPECT_EQ(6U, got.u.channelWriteReduceWithNotify.notifyIdx);
+    EXPECT_EQ(1u, got.taskId);
+    EXPECT_EQ(2u, mem.pipeSqMeta()->pi);
 
     EXPECT_TRUE(EraseCpuDeviceThread(param.threadHandle));
 }

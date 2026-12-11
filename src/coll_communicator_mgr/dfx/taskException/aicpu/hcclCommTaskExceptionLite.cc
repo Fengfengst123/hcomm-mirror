@@ -522,6 +522,7 @@ void HcclCommTaskExceptionLite::GenerateTaskErrMsg(
         case Hccl::TaskParamTypeVal::TASK_REDUCE_INLINE:
             FillReduceInlineErrMsg(taskInfo, errMsgInfo);
             break;
+        case Hccl::TaskParamTypeVal::TASK_DPU_WRITE:
         case Hccl::TaskParamTypeVal::TASK_UB_INLINE_WRITE:
         case Hccl::TaskParamTypeVal::TASK_WRITE_WITH_NOTIFY:
             FillDmaErrMsg(taskInfo, errMsgInfo, exceptionInfo);
@@ -1032,7 +1033,8 @@ std::string HcclCommTaskExceptionLite::GetParaInfo(const Hccl::DfxTaskInfo& task
                 taskInfo.taskPara.Reduce.srcAddr, taskInfo.taskPara.Reduce.dstAddr, taskInfo.taskPara.Reduce.size,
                 taskInfo.taskPara.Reduce.notifyId, static_cast<u32>(taskInfo.taskPara.Reduce.reduceOp),
                 linkTypeStr.c_str(), remoteRankStr.c_str());
-        case Hccl::TaskParamTypeVal::TASK_SDMA: {
+        case Hccl::TaskParamTypeVal::TASK_SDMA:
+        case Hccl::TaskParamTypeVal::TASK_DPU_WRITE: {
             return Hccl::StringFormat(
                 "src:[0x%llx], dst:[0x%llx], size:[0x%llx], link type:[%s], remote rank:[%s]",
                 taskInfo.taskPara.Dma.srcAddr, taskInfo.taskPara.Dma.dstAddr, taskInfo.taskPara.Dma.size,

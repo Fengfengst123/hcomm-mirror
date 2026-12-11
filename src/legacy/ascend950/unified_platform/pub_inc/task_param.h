@@ -174,6 +174,7 @@ private:
             case TaskParamType::TASK_UB:
             case TaskParamType::TASK_WRITE_WITH_NOTIFY:
             case TaskParamType::TASK_WRITE_REDUCE_WITH_NOTIFY:
+            case TaskParamType::TASK_DPU_WRITE:
             case TaskParamType::TASK_DPU_INLINE_WRITE:
             case TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY:
                 result += StringFormat(

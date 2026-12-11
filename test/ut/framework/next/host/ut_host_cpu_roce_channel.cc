@@ -1126,11 +1126,31 @@ TEST_F(HostCpuRoceChannelTest, Ut_Write_When_Normal_Expect_HCCL_SUCCESS)
     std::vector<Hccl::QpInfo> qpInfos(1);
     MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
     MOCKER_CPP(&HostCpuRoceChannel::PostAndCheckSend).stubs().will(returnValue(HCCL_SUCCESS));
+    MOCKER(hcomm::GetProfCycleTime).stubs().will(returnValue(static_cast<uint64_t>(0x1234)));
+    Hccl::TaskParam capturedParam{};
+    uint32_t callbackCount = 0;
+    impl_->SetDfxCallback([&capturedParam, &callbackCount](const Hccl::TaskParam& param, u64) -> HcclResult {
+        capturedParam = param;
+        ++callbackCount;
+        return HCCL_SUCCESS;
+    });
     void* localAddr = (void*)0x0001;
     void* remoteAddr = (void*)0x0002;
     size_t size = 10;
     HcclResult ret = impl_->Write(remoteAddr, localAddr, size);
     EXPECT_EQ(ret, HCCL_SUCCESS);
+    ASSERT_EQ(callbackCount, 1u);
+    EXPECT_EQ(capturedParam.taskType, Hccl::TaskParamType::TASK_DPU_WRITE);
+    EXPECT_EQ(capturedParam.taskPara.DMA.src, localAddr);
+    EXPECT_EQ(capturedParam.taskPara.DMA.dst, remoteAddr);
+    EXPECT_EQ(capturedParam.taskPara.DMA.size, size);
+    EXPECT_EQ(capturedParam.taskPara.DMA.notifyID, DFX_INVALID_U64);
+    EXPECT_EQ(capturedParam.taskPara.DMA.notifyValue, 0u);
+    EXPECT_EQ(capturedParam.taskPara.DMA.linkType, Hccl::DfxLinkType::ROCE);
+    EXPECT_EQ(capturedParam.taskPara.DMA.dmaOp, Hccl::DmaOp::HCCL_DMA_WRITE);
+    EXPECT_EQ(capturedParam.beginTime, 0x1234u);
+    EXPECT_EQ(capturedParam.endTime, 0x1234u);
+    EXPECT_FALSE(capturedParam.isFailed);
 }
 
 TEST_F(HostCpuRoceChannelTest, Ut_Read_When_Normal_Expect_HCCL_SUCCESS)
@@ -1250,11 +1270,51 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteAndRead_When_PostRdmaOpFails_Expect_Error
     qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
     MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
     MOCKER_CPP(&HostCpuRoceChannel::PostRdmaMemOp).stubs().will(returnValue(HCCL_E_NETWORK));
+    MOCKER(hcomm::GetProfCycleTime).stubs().will(returnValue(static_cast<uint64_t>(0x1234)));
+    Hccl::TaskParam capturedParam{};
+    uint32_t callbackCount = 0;
+    impl_->SetDfxCallback([&capturedParam, &callbackCount](const Hccl::TaskParam& param, u64) -> HcclResult {
+        capturedParam = param;
+        ++callbackCount;
+        return HCCL_SUCCESS;
+    });
 
     EXPECT_EQ(
         impl_->Write(reinterpret_cast<void*>(remoteAddr), reinterpret_cast<void*>(localAddr), 100), HCCL_E_NETWORK);
+    ASSERT_EQ(callbackCount, 1u);
+    EXPECT_EQ(capturedParam.taskType, Hccl::TaskParamType::TASK_DPU_WRITE);
+    EXPECT_TRUE(capturedParam.isFailed);
+    EXPECT_NE(capturedParam.endTime, 0u);
     EXPECT_EQ(
         impl_->Read(reinterpret_cast<void*>(localAddr), reinterpret_cast<void*>(remoteAddr), 100), HCCL_E_NETWORK);
+    EXPECT_EQ(callbackCount, 1u);
+}
+
+// Write: E_AGAIN 是 SQ 满的正常反压，返回重试且不上报失败 DFX（重放终态再上报）
+TEST_F(HostCpuRoceChannelTest, Ut_Write_When_PostRdmaOpEagain_Expect_NoFailedDfx)
+{
+    SetupSuccessfulConnectionMocks();
+    auto impl_ = CreateInitAndConnect();
+    impl_->maxMsgSize_ = 100;
+    impl_->wqeNums_ = {0};
+
+    const auto testBuffers = PrepareTestRdmaBuffers(impl_.get());
+    std::vector<Hccl::QpInfo> qpInfos(1);
+    qpInfos[0].qp = reinterpret_cast<struct ibv_qp*>(0x2000);
+    MOCKER_CPP(&HostCpuRoceChannel::GetQpInfos).stubs().will(returnValue(qpInfos));
+    MOCKER_CPP(&HostCpuRoceChannel::PostRdmaMemOp).stubs().will(returnValue(HCCL_E_AGAIN));
+
+    uint32_t callbackCount = 0;
+    impl_->SetDfxCallback([&callbackCount](const Hccl::TaskParam&, u64) -> HcclResult {
+        ++callbackCount;
+        return HCCL_SUCCESS;
+    });
+
+    EXPECT_EQ(
+        impl_->Write(
+            reinterpret_cast<void*>(testBuffers.remoteAddr), reinterpret_cast<void*>(testBuffers.localAddr), 100),
+        HCCL_E_AGAIN);
+    EXPECT_EQ(callbackCount, 0u);
 }
 
 // Write: 对端 buffer 列表为空时保持连接类错误码，不降级为地址未找到
@@ -2464,6 +2524,11 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteAndRead_When_LenIsZero_Expect_NoPost)
     impl_->wqeNums_ = {0};
     impl_->fenceFlag_ = true;
     MOCKER_CPP(&HostCpuRoceChannel::PostAndCheckSend).stubs().will(returnValue(HCCL_E_INTERNAL));
+    uint32_t callbackCount = 0;
+    impl_->SetDfxCallback([&callbackCount](const Hccl::TaskParam&, u64) -> HcclResult {
+        ++callbackCount;
+        return HCCL_SUCCESS;
+    });
 
     EXPECT_EQ(impl_->Write((void*)0x1, (void*)0x2, 0), HCCL_SUCCESS);
     EXPECT_EQ(impl_->Read((void*)0x1, (void*)0x2, 0), HCCL_SUCCESS);
@@ -2479,6 +2544,7 @@ TEST_F(HostCpuRoceChannelTest, Ut_WriteAndRead_When_LenIsZero_Expect_NoPost)
     EXPECT_EQ(impl_->Read(nullptr, nullptr, 0), HCCL_E_INTERNAL);
     EXPECT_EQ(impl_->wqeNums_[0], 0u);
     EXPECT_TRUE(impl_->fenceFlag_); // 零长度不改变 fenceFlag_
+    EXPECT_EQ(callbackCount, 0u);
 
     impl_->fenceFlag_ = false;
 }

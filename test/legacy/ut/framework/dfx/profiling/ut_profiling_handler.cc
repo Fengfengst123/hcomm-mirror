@@ -842,3 +842,242 @@ TEST_F(ProfilingHandlerTest, Ut_ReportHcclTaskDetailsBatch_When_L1EnabledAndCach
     EXPECT_NO_THROW(handler.ReportHcclTaskDetailsBatch(taskInfos, cachedReq));
     delete comm;
 }
+
+// 新增 DPU 任务类型：taskType 映射，以及 FillTaskAdditionInfo 的 DPU / HCCL 两条填充分支
+TEST_F(ProfilingHandlerTest, Ut_FillTaskAdditionInfo_When_TaskTypeGroup_Expect_FieldsFilled)
+{
+    ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
+    GlobalMirrorTasks& globalMirrorTasks = GlobalMirrorTasks::Instance();
+    MirrorTaskManager mirrorTaskManager(0, &globalMirrorTasks, 0);
+    std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    dfxOpInfo->op_ = op;
+    CommunicatorImpl* comm = new CommunicatorImpl;
+    comm->rankSize = 2;
+    dfxOpInfo->comm_ = comm;
+    mirrorTaskManager.SetCurrDfxOpInfo(dfxOpInfo);
+    MsprofAdditionalInfo additionInfo{};
+
+    // 场景1：新增 DPU 类型（含 DPU_W / WRN / 线程级 notify）落 DPU track，其余落 HCCL track
+    EXPECT_EQ(
+        handler.GetTaskTypeValue(TaskParamType::TASK_DPU_WRITE),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(
+        handler.GetTaskTypeValue(TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(
+        handler.GetTaskTypeValue(TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(
+        handler.GetTaskTypeValue(TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT),
+        static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    EXPECT_EQ(handler.GetTaskTypeValue(TaskParamType::TASK_SDMA), static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO));
+
+    // 场景2：DPU 写取 DMA 段
+    TaskParam dmaParam = {};
+    dmaParam.taskType = TaskParamType::TASK_DPU_WRITE;
+    dmaParam.beginTime = 100;
+    dmaParam.endTime = 200;
+    dmaParam.aicpuTaskId = 11;
+    dmaParam.npuDevId = 2;
+    dmaParam.taskPara.DMA.src = (void*)0x1000;
+    dmaParam.taskPara.DMA.dst = (void*)0x2000;
+    dmaParam.taskPara.DMA.size = 64;
+    dmaParam.taskPara.DMA.notifyID = 5;
+    dmaParam.taskPara.DMA.linkType = Hccl::DfxLinkType::PCIE;
+    auto dmaTask = std::make_unique<TaskInfo>(7, 0, 0, dmaParam, dfxOpInfo);
+    handler.FillTaskAdditionInfo(*dmaTask, additionInfo);
+    EXPECT_EQ(additionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    auto* dpuInfo = reinterpret_cast<MsprofDpuHcclTrack*>(additionInfo.data);
+    EXPECT_EQ(dpuInfo->srcAddr, 0x1000ULL);
+    EXPECT_EQ(dpuInfo->dstAddr, 0x2000ULL);
+    EXPECT_EQ(dpuInfo->dataSize, 64U);
+    EXPECT_EQ(dpuInfo->notifyID, 5U);
+
+    // 场景3：DPU 写归约取 Reduce 段，linkType 不能取 DMA 段
+    TaskParam reduceParam = {};
+    reduceParam.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    reduceParam.beginTime = 100;
+    reduceParam.endTime = 200;
+    reduceParam.aicpuTaskId = 12;
+    reduceParam.npuDevId = 3;
+    reduceParam.taskPara.Reduce.src = (void*)0x3000;
+    reduceParam.taskPara.Reduce.dst = (void*)0x4000;
+    reduceParam.taskPara.Reduce.size = 128;
+    reduceParam.taskPara.Reduce.notifyID = 6;
+    reduceParam.taskPara.Reduce.linkType = Hccl::DfxLinkType::HCCS;
+    auto reduceTask = std::make_unique<TaskInfo>(8, 0, 0, reduceParam, dfxOpInfo);
+    MsprofAdditionalInfo reduceAdditionInfo{};
+    reduceAdditionInfo.timeStamp = 100;
+    handler.FillTaskAdditionInfo(*reduceTask, reduceAdditionInfo);
+    EXPECT_EQ(reduceAdditionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    dpuInfo = reinterpret_cast<MsprofDpuHcclTrack*>(reduceAdditionInfo.data);
+    EXPECT_EQ(dpuInfo->srcAddr, 0x3000ULL);
+    EXPECT_EQ(dpuInfo->dstAddr, 0x4000ULL);
+    EXPECT_EQ(dpuInfo->dataSize, 128U);
+    EXPECT_EQ(dpuInfo->notifyID, 6U);
+
+    // 场景4：线程级 notify record / wait
+    TaskParam notifyParam = {};
+    notifyParam.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_RECORD;
+    notifyParam.aicpuTaskId = 13;
+    notifyParam.taskPara.Notify.notifyID = 77;
+    notifyParam.taskPara.Notify.value = 1;
+    auto recordTask = std::make_unique<TaskInfo>(9, 0, 0, notifyParam, dfxOpInfo);
+    MsprofAdditionalInfo notifyAdditionInfo{};
+    handler.FillTaskAdditionInfo(*recordTask, notifyAdditionInfo);
+    EXPECT_EQ(notifyAdditionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    notifyParam.taskType = TaskParamType::TASK_DPU_THREAD_NOTIFY_WAIT;
+    auto waitTask = std::make_unique<TaskInfo>(10, 0, 0, notifyParam, dfxOpInfo);
+    MsprofAdditionalInfo waitAdditionInfo{};
+    handler.FillTaskAdditionInfo(*waitTask, waitAdditionInfo);
+    EXPECT_EQ(waitAdditionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+
+    // 场景5：非 DPU 任务走 TASK_HCCL_INFO
+    TaskParam sdmaParam = {};
+    sdmaParam.taskType = TaskParamType::TASK_SDMA;
+    sdmaParam.beginTime = 100;
+    sdmaParam.endTime = 200;
+    sdmaParam.aicpuTaskId = 2;
+    sdmaParam.npuDevId = 1;
+    sdmaParam.taskPara.DMA.src = (void*)0x111;
+    sdmaParam.taskPara.DMA.dst = (void*)0x222;
+    sdmaParam.taskPara.DMA.size = 32;
+    sdmaParam.taskPara.DMA.notifyID = 4;
+    TaskInfo sdmaTask(1, 0, 0, sdmaParam, dfxOpInfo);
+    MsprofAdditionalInfo sdmaAdditionInfo{};
+    handler.FillTaskAdditionInfo(sdmaTask, sdmaAdditionInfo);
+    EXPECT_EQ(sdmaAdditionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO));
+    auto* sdmaInfo = reinterpret_cast<MsprofHcclInfo*>(sdmaAdditionInfo.data);
+    EXPECT_EQ(sdmaInfo->srcAddr, static_cast<u64>(0x111));
+    EXPECT_EQ(sdmaInfo->dstAddr, static_cast<u64>(0x222));
+
+    // 场景6：Reduce 任务同样落 TASK_HCCL_INFO
+    TaskParam normalReduceParam = {};
+    normalReduceParam.taskType = TaskParamType::TASK_REDUCE_TBE;
+    normalReduceParam.beginTime = 100;
+    normalReduceParam.endTime = 200;
+    normalReduceParam.aicpuTaskId = 3;
+    normalReduceParam.npuDevId = 1;
+    normalReduceParam.taskPara.Reduce.src = (void*)0x333;
+    normalReduceParam.taskPara.Reduce.dst = (void*)0x444;
+    normalReduceParam.taskPara.Reduce.size = 48;
+    normalReduceParam.taskPara.Reduce.notifyID = 6;
+    TaskInfo normalReduceTask(2, 0, 0, normalReduceParam, dfxOpInfo);
+    MsprofAdditionalInfo normalReduceAdditionInfo{};
+    handler.FillTaskAdditionInfo(normalReduceTask, normalReduceAdditionInfo);
+    EXPECT_EQ(normalReduceAdditionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO));
+    auto* reduceInfo = reinterpret_cast<MsprofHcclInfo*>(normalReduceAdditionInfo.data);
+    EXPECT_EQ(reduceInfo->srcAddr, static_cast<u64>(0x333));
+    EXPECT_EQ(reduceInfo->dstAddr, static_cast<u64>(0x444));
+    delete comm;
+}
+
+// GetHCCLReportData：DPU 写取 DMA 段，DPU 写归约取 Reduce 段（linkType 也取 Reduce 段）
+TEST_F(ProfilingHandlerTest, Ut_GetHCCLReportData_When_DpuTasks_Expect_FieldsFilled)
+{
+    ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
+    GlobalMirrorTasks& globalMirrorTasks = GlobalMirrorTasks::Instance();
+    MirrorTaskManager mirrorTaskManager(0, &globalMirrorTasks, 0);
+    std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    dfxOpInfo->op_ = op;
+    CommunicatorImpl* comm = new CommunicatorImpl;
+    comm->rankSize = 2;
+    dfxOpInfo->comm_ = comm;
+    mirrorTaskManager.SetCurrDfxOpInfo(dfxOpInfo);
+
+    // 场景1：DPU 写取 DMA 段
+    TaskParam dmaParam = {};
+    dmaParam.taskType = TaskParamType::TASK_DPU_WRITE;
+    dmaParam.beginTime = 100;
+    dmaParam.endTime = 200;
+    dmaParam.aicpuTaskId = 14;
+    dmaParam.npuDevId = 4;
+    dmaParam.taskPara.DMA.src = (void*)0x5000;
+    dmaParam.taskPara.DMA.dst = (void*)0x6000;
+    dmaParam.taskPara.DMA.size = 256;
+    dmaParam.taskPara.DMA.notifyID = 8;
+    dmaParam.taskPara.DMA.linkType = Hccl::DfxLinkType::ROCE;
+    auto dmaTask = std::make_unique<TaskInfo>(11, 0, 0, dmaParam, dfxOpInfo);
+    HCCLReportData hcclReportData{};
+    handler.GetHCCLReportData(*dmaTask, hcclReportData);
+    EXPECT_EQ(hcclReportData.dpuProfInfo.srcAddr, 0x5000ULL);
+    EXPECT_EQ(hcclReportData.dpuProfInfo.dstAddr, 0x6000ULL);
+    EXPECT_EQ(hcclReportData.dpuProfInfo.dataSize, 256U);
+    EXPECT_EQ(hcclReportData.dpuProfInfo.notifyID, 8U);
+
+    // 场景2：DPU 写归约取 Reduce 段，DMA 段在此类型下无意义
+    TaskParam reduceParam = {};
+    reduceParam.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    reduceParam.beginTime = 100;
+    reduceParam.endTime = 200;
+    reduceParam.aicpuTaskId = 15;
+    reduceParam.npuDevId = 5;
+    reduceParam.taskPara.Reduce.src = (void*)0x7000;
+    reduceParam.taskPara.Reduce.dst = (void*)0x8000;
+    reduceParam.taskPara.Reduce.size = 512;
+    reduceParam.taskPara.Reduce.notifyID = 9;
+    reduceParam.taskPara.Reduce.linkType = Hccl::DfxLinkType::HCCS;
+    auto reduceTask = std::make_unique<TaskInfo>(12, 0, 0, reduceParam, dfxOpInfo);
+    HCCLReportData reduceReportData{};
+    handler.GetHCCLReportData(*reduceTask, reduceReportData);
+    EXPECT_EQ(reduceReportData.dpuProfInfo.srcAddr, 0x7000ULL);
+    EXPECT_EQ(reduceReportData.dpuProfInfo.dstAddr, 0x8000ULL);
+    EXPECT_EQ(reduceReportData.dpuProfInfo.dataSize, 512U);
+    EXPECT_EQ(reduceReportData.dpuProfInfo.notifyID, 9U);
+    EXPECT_EQ(reduceReportData.dpuProfInfo.linkType, static_cast<uint16_t>(Hccl::DfxLinkType::HCCS));
+    delete comm;
+}
+
+TEST_F(ProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeInCache_Expect_CachedHashUsed)
+{
+    ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
+    handler.algTypeNameHashCache_.clear();
+    handler.algTypeNameHashCache_["AlgType::RING"] = 0xAABBCCDDULL;
+    handler.cachedAlgTypeHashId_.store(0x11223344ULL);
+    while (!handler.cacheHcclOpInfo_.empty()) {
+        handler.cacheHcclOpInfo_.pop();
+    }
+
+    std::shared_ptr<DfxOpInfo> dfxOpInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opTag = "StubTag";
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    CommunicatorImpl* comm = new CommunicatorImpl;
+    comm->rankSize = 2;
+    dfxOpInfo->comm_ = comm;
+    dfxOpInfo->op_ = op;
+    // algTag 里带 RING 关键字 -> ParseAlgTypeNameFromTag 得到 AlgType::RING -> 命中缓存
+    dfxOpInfo->algType_.clear();
+    dfxOpInfo->algTag_ = "AllReduceRing";
+    handler.enableHostApi_ = false;
+    handler.ReportHcclOpInfo(0, *dfxOpInfo, 0, true);
+    ASSERT_FALSE(handler.cacheHcclOpInfo_.empty());
+    EXPECT_EQ(handler.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0xAABBCCDDULL);
+    handler.cacheHcclOpInfo_.pop();
+
+    // 未命中缓存：回落到 cachedAlgTypeHashId_
+    dfxOpInfo->algType_ = "AlgType::UNKNOWN_XYZ";
+    handler.ReportHcclOpInfo(0, *dfxOpInfo, 0, true);
+    ASSERT_FALSE(handler.cacheHcclOpInfo_.empty());
+    EXPECT_EQ(handler.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0x11223344ULL);
+    handler.cacheHcclOpInfo_.pop();
+    delete comm;
+}
+
+TEST_F(ProfilingHandlerTest, Ut_Init_When_FlagReset_Expect_AlgTypeCacheFilled)
+{
+    ProfilingHandler& handler = Hccl::ProfilingHandler::GetInstance();
+    handler.initializedFlag_ = false;
+    handler.algTypeNameHashCache_.clear();
+    EXPECT_EQ(handler.Init(), HCCL_SUCCESS);
+    EXPECT_TRUE(handler.initializedFlag_);
+    // 初始化时缓存了 AlgType::NA 与全部 algType 名的 hash id
+    EXPECT_FALSE(handler.algTypeNameHashCache_.empty());
+}

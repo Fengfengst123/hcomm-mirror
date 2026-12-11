@@ -165,6 +165,19 @@ HcclResult CpuDeviceThread::LocalChannelNotifyRecord(ChannelHandle channel, uint
     return HCCL_SUCCESS;
 }
 
+HcclResult CpuDeviceThread::LocalChannelWriteNbi(ChannelHandle channel, void* dst, const void* src, uint64_t len) const
+{
+    DpuSqe sqe = {};
+    sqe.opKind = DPU_OP_CHANNEL_WRITE_NBI;
+    sqe.u.channelWrite.channelHandle = channel;
+    sqe.u.channelWrite.dstAddr = reinterpret_cast<uint64_t>(dst);
+    sqe.u.channelWrite.srcAddr = reinterpret_cast<uint64_t>(src);
+    sqe.u.channelWrite.len = len;
+    uint32_t taskId = 0;
+    CHK_RET(GetSqSubmitter().Submit(sqe, taskId));
+    return HCCL_SUCCESS;
+}
+
 HcclResult CpuDeviceThread::LocalChannelWriteWithNotifyNbi(
     ChannelHandle channel, void* dst, const void* src, uint64_t len, uint32_t notifyIdx) const
 {

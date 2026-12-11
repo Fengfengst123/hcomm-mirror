@@ -978,7 +978,33 @@ HcclResult HostCpuRoceChannel::Write(void* dst, const void* src, const uint64_t 
     }
     CHK_PTR_NULL(src);
     CHK_PTR_NULL(dst);
-    return PostRdmaOpAllQps(__func__, IBV_WR_RDMA_WRITE, src, dst, len, 0);
+
+    Hccl::TaskParam taskParam{};
+    taskParam.beginTime = hcomm::GetProfCycleTime();
+    taskParam.taskType = Hccl::TaskParamType::TASK_DPU_WRITE;
+    taskParam.taskPara.DMA.src = src;
+    taskParam.taskPara.DMA.dst = dst;
+    taskParam.taskPara.DMA.size = len;
+    taskParam.taskPara.DMA.notifyID = DFX_INVALID_U64;
+    taskParam.taskPara.DMA.notifyValue = 0;
+    taskParam.taskPara.DMA.linkType = Hccl::DfxLinkType::ROCE;
+    taskParam.taskPara.DMA.dmaOp = Hccl::DmaOp::HCCL_DMA_WRITE;
+
+    HcclResult ret = PostRdmaOpAllQps(__func__, IBV_WR_RDMA_WRITE, src, dst, len, 0);
+    if (ret == HCCL_E_AGAIN) {
+        // E_AGAIN 是 SQ 满的正常反压，由 task pipe drain 后重放；重放终态再上报 DFX，
+        // 避免每次重试都产生一条假失败记录并打断写聚合
+        return HCCL_E_AGAIN;
+    }
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR(
+            "[%s::%s] post write failed. len[0x%llx], ret[%d].", channelClassName_, __func__, len,
+            static_cast<int32_t>(ret));
+        (void)ReportDfxTaskEnd(taskParam, true);
+        return ret;
+    }
+    (void)ReportDfxTaskEnd(taskParam, false);
+    return HCCL_SUCCESS;
 }
 
 HcclResult HostCpuRoceChannel::Read(void* dst, const void* src, const uint64_t len)

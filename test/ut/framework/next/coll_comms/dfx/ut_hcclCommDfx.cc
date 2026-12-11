@@ -542,6 +542,75 @@ TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_FenceNoPending_Expect_Ski
     HcclCommDfx::channelRemoteRankId_.clear();
 }
 
+// 分片聚合 + fence flush 保持原始 taskType
+// size 求和、reduce 元数据保留首个分片、beginTime 取最早分片、endTime 取 fence 时刻
+TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_ReduceChunksWithPending_Expect_FlushKeepOriginalType)
+{
+    DpuCommDfx dpuDfx;
+    std::vector<Hccl::TaskParam> reportedTasks;
+    dpuDfx.Init(
+        0, "test_comm",
+        [&reportedTasks](
+            u32, u32, const Hccl::TaskParam& taskParam, u64, std::shared_ptr<Hccl::DfxOpInfo>) -> HcclResult {
+            reportedTasks.push_back(taskParam);
+            return HCCL_SUCCESS;
+        },
+        []() -> std::shared_ptr<Hccl::DfxOpInfo> {
+            return nullptr;
+        });
+
+    const u64 handle = 0x5800;
+    dpuDfx.InitPendingWriteInfo(handle);
+    const TaskDfxCtx ctx{};
+
+    Hccl::TaskParam chunk1{};
+    chunk1.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    chunk1.beginTime = 1000;
+    chunk1.endTime = 1500;
+    chunk1.taskPara.Reduce.size = 256;
+    chunk1.taskPara.Reduce.notifyID = 10;
+    chunk1.taskPara.Reduce.reduceOp = HCCL_REDUCE_SUM;
+    chunk1.taskPara.Reduce.dataType = HCCL_DATA_TYPE_FP32;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(chunk1, handle, ctx), HCCL_SUCCESS);
+    EXPECT_TRUE(reportedTasks.empty());
+
+    Hccl::TaskParam chunk2{};
+    chunk2.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    chunk2.beginTime = 1600;
+    chunk2.endTime = 2000;
+    chunk2.taskPara.Reduce.size = 256;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(chunk2, handle, ctx), HCCL_SUCCESS);
+    EXPECT_TRUE(reportedTasks.empty());
+
+    Hccl::TaskParam tail{};
+    tail.taskType = Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    tail.beginTime = 2100;
+    tail.endTime = 2500;
+    tail.taskPara.Reduce.size = 52;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(tail, handle, ctx), HCCL_SUCCESS);
+    // 3 片全部缓存在聚合窗口内，尚未上报
+    EXPECT_TRUE(reportedTasks.empty());
+    EXPECT_EQ(dpuDfx.pendingWriteInfos_[handle].count, 3u);
+    EXPECT_EQ(dpuDfx.pendingWriteInfos_[handle].totalSize, 564u);
+
+    // fence flush：聚合为一条记录，taskType 保持首个缓存分片的原始类型，size 求和，元数据取首个分片
+    Hccl::TaskParam fenceParam{};
+    fenceParam.taskType = Hccl::TaskParamType::TASK_DPU_CHANNEL_FENCE;
+    fenceParam.beginTime = 3000;
+    fenceParam.endTime = 4000;
+    EXPECT_EQ(dpuDfx.AddDpuTaskInfoCallback(fenceParam, handle, ctx), HCCL_SUCCESS);
+
+    ASSERT_EQ(reportedTasks.size(), 1u);
+    EXPECT_EQ(reportedTasks[0].taskType, Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY);
+    EXPECT_EQ(reportedTasks[0].taskPara.Reduce.size, 564u);
+    EXPECT_EQ(reportedTasks[0].taskPara.Reduce.notifyID, 10u);
+    EXPECT_EQ(reportedTasks[0].taskPara.Reduce.reduceOp, HCCL_REDUCE_SUM);
+    EXPECT_EQ(reportedTasks[0].taskPara.Reduce.dataType, HCCL_DATA_TYPE_FP32);
+    EXPECT_EQ(reportedTasks[0].beginTime, 1000u);
+    EXPECT_EQ(reportedTasks[0].endTime, 4000u);
+    EXPECT_FALSE(dpuDfx.pendingWriteInfos_[handle].valid);
+}
+
 // 决策点#7: TASK_DPU_KERNEL 不写 dpuTaskInfo_
 TEST_F(HcclCommDfxTest, Ut_AddDpuTaskInfoCallback_When_DpuKernel_Expect_NoDpuTaskInfoUpdate)
 {

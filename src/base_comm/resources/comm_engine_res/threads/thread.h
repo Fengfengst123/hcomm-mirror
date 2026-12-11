@@ -90,6 +90,13 @@ public:
         return HCCL_E_NOT_SUPPORT;
     }
 
+    virtual HcclResult LocalChannelWriteNbi(
+        [[maybe_unused]] ChannelHandle channel, [[maybe_unused]] void* dst, [[maybe_unused]] const void* src,
+        [[maybe_unused]] uint64_t len) const
+    {
+        return HCCL_E_NOT_SUPPORT;
+    }
+
     // 通道级 inline-reduce-over-write（RoCE 侧对应 IBV_WR_RDMA_WRITE / _WITH_IMM 叠加 reduce overlay）
     virtual HcclResult LocalChannelWriteReduceWithNotify(
         [[maybe_unused]] const ChannelHandle channel, [[maybe_unused]] void* dst, [[maybe_unused]] const void* src,

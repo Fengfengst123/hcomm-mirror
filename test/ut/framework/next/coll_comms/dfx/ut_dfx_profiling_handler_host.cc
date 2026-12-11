@@ -263,6 +263,27 @@ TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclTaskDetailsBatch_When_CommNull_Expe
     EXPECT_NO_THROW(handler_.ReportHcclTaskDetailsBatch(tasks, true));
 }
 
+TEST_F(DfxProfilingHandlerTest, Ut_FillDpuTaskParaDetails_When_DpuWrite_Expect_DmaFieldsFilled)
+{
+    u64 src = 0;
+    u64 dst = 0;
+    TaskParam taskParam{};
+    taskParam.taskType = TaskParamType::TASK_DPU_WRITE;
+    taskParam.taskPara.DMA.src = &src;
+    taskParam.taskPara.DMA.dst = &dst;
+    taskParam.taskPara.DMA.size = 4096;
+    taskParam.taskPara.DMA.notifyID = 7;
+    TaskInfo taskInfo(1, 2, 0, taskParam);
+
+    MsprofDpuHcclTrack dpuProfInfo{};
+    handler_.FillDpuTaskParaDetails(taskInfo, &dpuProfInfo);
+
+    EXPECT_EQ(dpuProfInfo.srcAddr, static_cast<u64>(reinterpret_cast<uintptr_t>(&src)));
+    EXPECT_EQ(dpuProfInfo.dstAddr, static_cast<u64>(reinterpret_cast<uintptr_t>(&dst)));
+    EXPECT_EQ(dpuProfInfo.dataSize, 4096U);
+    EXPECT_EQ(dpuProfInfo.notifyID, 7U);
+}
+
 TEST_F(DfxProfilingHandlerTest, Ut_CommandHandle_When_DataNull_Expect_Para)
 {
     EXPECT_EQ(handler_.CommandHandle(0, nullptr, 100), HCCL_E_PARA);
@@ -746,4 +767,289 @@ TEST_F(TaskInfoTest, Ut_GetRemoteRankId_When_HandleInvalid_Expect_ReturnRemoteRa
         return kCallbackRank;
     };
     EXPECT_EQ(taskInfo_->GetRemoteRankId(), kRemoteRank);
+}
+
+// ===========================================================================
+// ReportCcuInfo / ReportHcclOpInfo UT
+// ===========================================================================
+
+// CCU 明细：L1 关闭 / 静态与明细列表都为空 / 缺 dfxOpInfo 三种情况都直接返回成功
+TEST_F(DfxProfilingHandlerTest, Ut_ReportCcuInfo_When_ScenarioGroup_Expect_Success)
+{
+    // 场景1：L1 未开启，CCU 明细不上报
+    handler_.enableHcclL1_.store(false);
+    TaskParam l1OffParam{};
+    l1OffParam.taskType = TaskParamType::TASK_CCU;
+    l1OffParam.ccuStaticInfo = std::make_shared<std::vector<CcuProfilingInfo>>();
+    EXPECT_EQ(handler_.ReportCcuInfo(TaskInfo(1, 2, 0, l1OffParam)), HCCL_SUCCESS);
+
+    // 场景2：静态/明细两个列表都为 nullptr，只打警告
+    handler_.enableHcclL1_.store(true);
+    TaskParam emptyParam{};
+    emptyParam.taskType = TaskParamType::TASK_CCU;
+    EXPECT_EQ(handler_.ReportCcuInfo(TaskInfo(1, 2, 0, emptyParam)), HCCL_SUCCESS);
+
+    // 场景3：列表非空但缺 dfxOpInfo，拿不到 groupName/rank，跳过上报
+    emptyParam.ccuDetailInfo = std::make_shared<std::vector<CcuProfilingInfo>>();
+    emptyParam.ccuDetailInfo->emplace_back();
+    EXPECT_EQ(handler_.ReportCcuInfo(TaskInfo(1, 2, 0, emptyParam)), HCCL_SUCCESS);
+}
+
+// ccuStaticInfo 覆盖 Task/WaitCKE/LoopGroup 三类；LoopGroup 的 remoteRankId 依赖回调
+TEST_F(DfxProfilingHandlerTest, Ut_ReportCcuInfo_When_CcuStaticInfoGiven_Expect_AllTypesReported)
+{
+    handler_.enableHcclL1_.store(true);
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    opInfo->op_ = op;
+    opInfo->rankSize_ = 2;
+    opInfo->groupNameHash_ = 0x1234;
+
+    TaskParam taskParam{};
+    taskParam.taskType = TaskParamType::TASK_CCU;
+    taskParam.ccuStaticInfo = std::make_shared<std::vector<CcuProfilingInfo>>();
+    CcuProfilingInfo taskItem;
+    taskItem.name = "ccu_task";
+    taskItem.type = static_cast<uint8_t>(CcuProfilinType::CCU_TASK_PROFILING);
+    taskParam.ccuStaticInfo->push_back(taskItem);
+    CcuProfilingInfo waitItem;
+    waitItem.name = "ccu_wait";
+    waitItem.type = static_cast<uint8_t>(CcuProfilinType::CCU_WAITCKE_PROFILING);
+    // WaitCKE 项给出合法 channelId/channelHandle，覆盖 remoteRankId 取值与无回调两条分支
+    waitItem.channelId[0] = 5;
+    waitItem.channelHandle[0] = 0x778;
+    taskParam.ccuStaticInfo->push_back(waitItem);
+    // channelId 默认全是 INVALID_VALUE_CHANNELID，首轮循环即 break
+    CcuProfilingInfo groupItem;
+    groupItem.name = "ccu_group";
+    groupItem.type = static_cast<uint8_t>(CcuProfilinType::CCU_LOOPGROUP_PROFILING);
+    taskParam.ccuStaticInfo->push_back(groupItem);
+
+    TaskInfo taskInfo(1, 2, 0, taskParam, opInfo);
+    EXPECT_EQ(handler_.ReportCcuInfo(taskInfo), HCCL_SUCCESS);
+
+    // 同时给明细列表，覆盖 logFn/reportFn 对 ccuDetailInfo 的遍历
+    taskParam.ccuDetailInfo = std::make_shared<std::vector<CcuProfilingInfo>>();
+    taskParam.ccuDetailInfo->push_back(groupItem);
+    TaskInfo detailTaskInfo(1, 2, 0, taskParam, opInfo);
+    EXPECT_EQ(handler_.ReportCcuInfo(detailTaskInfo), HCCL_SUCCESS);
+
+    // 合法 channelId + 回调：remoteRankId 取回调结果；第二个下标非法则停止
+    taskParam.ccuStaticInfo->back().channelId[0] = 5;
+    taskParam.ccuStaticInfo->back().channelHandle[0] = 0x777;
+    detailTaskInfo.getRemoteRankByHandle_ = [](u64) -> u32 {
+        return 3;
+    };
+    EXPECT_EQ(handler_.ReportCcuInfo(detailTaskInfo), HCCL_SUCCESS);
+}
+
+// algType 命中 algTypeNameHashCache_ 时用表内哈希，未命中回落 cachedAlgTypeHashId_
+TEST_F(DfxProfilingHandlerTest, Ut_ReportHcclOpInfo_When_AlgTypeNameInCache_Expect_CacheHitAndMiss)
+{
+    handler_.algTypeNameHashCache_.clear();
+    handler_.algTypeNameHashCache_["AlgType::RING"] = 0xAABBCCDDULL;
+    handler_.cachedAlgTypeHashId_.store(0x11223344ULL);
+    handler_.enableHostApi_.store(false);
+
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    op.staticAddr = false;
+    opInfo->op_ = op;
+    opInfo->algTag_ = "AllReduceRing";
+
+    handler_.ReportHcclOpInfo(0, *opInfo, 0, true);
+    ASSERT_FALSE(handler_.cacheHcclOpInfo_.empty());
+    EXPECT_EQ(handler_.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0xAABBCCDDULL);
+    handler_.cacheHcclOpInfo_.pop();
+
+    // algType_ 非空时优先于 algTag_，且名字不在缓存里 -> 回落
+    opInfo->algType_ = "AlgType::UNKNOWN_XYZ";
+    handler_.ReportHcclOpInfo(0, *opInfo, 0, true);
+    ASSERT_FALSE(handler_.cacheHcclOpInfo_.empty());
+    EXPECT_EQ(handler_.cacheHcclOpInfo_.back().data.hcclopInfo.algType, 0x11223344ULL);
+    handler_.cacheHcclOpInfo_.pop();
+}
+
+// Init 失败路径：msprof 库初始化失败 / 注册回调失败都只告警；注册成功后完成 algType 哈希缓存初始化
+TEST_F(DfxProfilingHandlerTest, Ut_Init_When_FailurePath_Expect_StillSuccess)
+{
+    // 场景1：msprof 库初始化失败
+    MOCKER(&DfxDlProfFunction::DfxDlProfFunctionInit).stubs().will(returnValue(HCCL_E_PROFILING));
+    handler_.initializedFlag_.store(false);
+    EXPECT_EQ(handler_.Init(), HCCL_SUCCESS);
+    EXPECT_FALSE(handler_.initializedFlag_.load());
+    GlobalMockObject::verify();
+
+    // 场景2：注册回调失败
+    auto& profFunc = DfxDlProfFunction::GetInstance();
+    profFunc.dlMsprofRegisterCallback = [](uint32_t, ProfCommandHandle) {
+        return -1;
+    };
+    handler_.initializedFlag_.store(false);
+    EXPECT_EQ(handler_.Init(), HCCL_SUCCESS);
+    EXPECT_FALSE(handler_.initializedFlag_.load());
+
+    // 场景3：注册回调成功
+    profFunc.dlMsprofRegisterCallback = [](uint32_t, ProfCommandHandle) {
+        return 0;
+    };
+    handler_.initializedFlag_.store(false);
+    EXPECT_EQ(handler_.Init(), HCCL_SUCCESS);
+    EXPECT_TRUE(handler_.initializedFlag_.load());
+    handler_.initializedFlag_.store(false);
+}
+
+// msprof 上报接口失败时只告警，不影响对外返回
+TEST_F(DfxProfilingHandlerTest, Ut_ReportApis_When_MsprofReportFailed_Expect_StillSuccess)
+{
+    auto& profFunc = DfxDlProfFunction::GetInstance();
+    profFunc.dlMsprofReportApi = [](uint32_t, const MsprofApi*) {
+        return -1;
+    };
+    profFunc.dlMsprofReportCompactInfo = [](uint32_t, const VOID_PTR, uint32_t) {
+        return -1;
+    };
+    profFunc.dlMsprofReportAdditionalInfo = [](uint32_t, const VOID_PTR, uint32_t) {
+        return -1;
+    };
+
+    handler_.enableHostApi_.store(true);
+    handler_.enableHcclL1_.store(true);
+    handler_.enableHcclNode_.store(true);
+
+    EXPECT_EQ(handler_.ReportAclApi(0, 1, 2, 3, 0, false), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportNodeApi(1, 2, 3, 0, false), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportHcclTaskApi(TaskParamType::TASK_SDMA, 1, 2, false, false, true, 0), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportNodeBasicInfo(1, 2, 0, false), HCCL_SUCCESS);
+
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    opInfo->op_ = op;
+    EXPECT_EQ(handler_.ReportHcclOpInfo(0, *opInfo, 0, false), HCCL_SUCCESS);
+
+    MsprofAdditionalInfo additionInfo{};
+    EXPECT_EQ(handler_.ReportAdditionInfo(additionInfo), HCCL_SUCCESS);
+
+    // MC2 附加信息：enableHostApi 关闭/开启且上报失败都只告警
+    u64 mc2Data = 0;
+    handler_.enableHostApi_.store(false);
+    EXPECT_EQ(handler_.ReportMc2AdditionInfo(1, &mc2Data, sizeof(mc2Data)), HCCL_SUCCESS);
+    handler_.enableHostApi_.store(true);
+    EXPECT_EQ(handler_.ReportMc2AdditionInfo(1, &mc2Data, sizeof(mc2Data)), HCCL_SUCCESS);
+
+    // 缓存队列非空时逐条上报，失败同样只告警
+    handler_.cacheHcclOpInfo_.push(MsprofCompactInfo{});
+    handler_.cacheNodeBasicInfo_.push(MsprofCompactInfo{});
+    handler_.cacheHcclAdditionInfo_.push(MsprofAdditionalInfo{});
+    handler_.cachedTaskApiInfo_.push(MsprofApi{});
+    handler_.cachedAclApiInfo_.push(MsprofApi{});
+    EXPECT_EQ(handler_.ReportStoragedCompactInfo(), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportStoragedNodeBasicInfo(), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportMc2AdditionInfo(), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportStoragedTaskApi(), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.ReportStoragedAclApi(), HCCL_SUCCESS);
+}
+
+// 类型注册失败：HostApi / TaskType / HcclOp / CCU 订阅在注册接口失败时都只告警
+TEST_F(DfxProfilingHandlerTest, Ut_CallProfRegApis_When_RegTypeInfoFailed_Expect_StillSuccess)
+{
+    auto& profFunc = DfxDlProfFunction::GetInstance();
+    profFunc.dlMsprofRegTypeInfo = [](uint32_t, uint32_t, const char*) {
+        return -1;
+    };
+
+    // 场景1：注册接口整体失败
+    handler_.enableHcclL0_.store(true);
+    EXPECT_EQ(handler_.CallProfRegHcclOpApi(), HCCL_SUCCESS);
+    EXPECT_EQ(handler_.StartCcuSubscribe(), HCCL_SUCCESS);
+    handler_.enableHcclNode_.store(true);
+    EXPECT_EQ(handler_.CallProfRegTaskTypeApi(), HCCL_SUCCESS);
+
+    // 场景2：HostApi 各类注册项（两个 OpType 循环 + hccl_op_info + mc2_comm_info）分别失败
+    handler_.enableHostApi_.store(true);
+    const int32_t opTypeCount = static_cast<int32_t>(OpType::__COUNT__);
+    const std::vector<int32_t> failIdxes{0, opTypeCount, 2 * opTypeCount, 2 * opTypeCount + 1};
+    for (int32_t failIdx : failIdxes) {
+        int32_t callCount = 0;
+        profFunc.dlMsprofRegTypeInfo = [failIdx, callCount](uint32_t, uint32_t, const char*) mutable {
+            return (callCount++ == failIdx) ? -1 : 0;
+        };
+        EXPECT_EQ(handler_.CallProfRegHostApi(), HCCL_SUCCESS);
+    }
+
+    // 场景3：HcclNode 的 hccl_info / dpu_hccl_info / context_id_info / node_basic_info 分别失败
+    for (int32_t failIdx = 0; failIdx < 4; ++failIdx) {
+        int32_t callCount = 0;
+        profFunc.dlMsprofRegTypeInfo = [failIdx, callCount](uint32_t, uint32_t, const char*) mutable {
+            return (callCount++ == failIdx) ? -1 : 0;
+        };
+        EXPECT_EQ(handler_.CallProfRegTaskTypeApi(), HCCL_SUCCESS);
+    }
+}
+
+// 附加信息填充：DPU 写取 DMA 参数、DPU 写归约取 Reduce 参数，非 DPU 任务走 TASK_HCCL_INFO
+TEST_F(DfxProfilingHandlerTest, Ut_FillTaskAdditionInfo_When_TaskTypeGroup_Expect_FieldsFilled)
+{
+    auto opInfo = std::make_shared<DfxOpInfo>();
+    CollOperator op;
+    op.opType = OpType::ALLREDUCE;
+    opInfo->op_ = op;
+    u64 src = 0;
+    u64 dst = 0;
+    const u64 srcAddr = static_cast<u64>(reinterpret_cast<uintptr_t>(&src));
+    const u64 dstAddr = static_cast<u64>(reinterpret_cast<uintptr_t>(&dst));
+    MsprofAdditionalInfo additionInfo{};
+
+    // 场景1：DPU 写，TASK_DPU_HCCL_INFO + DMA 字段
+    TaskParam dmaParam{};
+    dmaParam.taskType = TaskParamType::TASK_DPU_WRITE;
+    dmaParam.taskPara.DMA.src = &src;
+    dmaParam.taskPara.DMA.dst = &dst;
+    dmaParam.taskPara.DMA.size = 4096;
+    dmaParam.taskPara.DMA.notifyID = 7;
+    dmaParam.taskPara.DMA.linkType = DfxLinkType::ROCE;
+    EXPECT_EQ(handler_.FillTaskAdditionInfo(TaskInfo(1, 2, 0, dmaParam, opInfo, false), additionInfo), HCCL_SUCCESS);
+    EXPECT_EQ(additionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    auto* dpuInfo = reinterpret_cast<MsprofDpuHcclTrack*>(additionInfo.data);
+    EXPECT_EQ(dpuInfo->srcAddr, srcAddr);
+    EXPECT_EQ(dpuInfo->dstAddr, dstAddr);
+    EXPECT_EQ(dpuInfo->dataSize, 4096U);
+    EXPECT_EQ(dpuInfo->notifyID, 7U);
+    EXPECT_EQ(dpuInfo->linkType, 3U);
+
+    // 场景2：DPU 写归约，TASK_DPU_HCCL_INFO + Reduce 字段
+    TaskParam reduceParam{};
+    reduceParam.taskType = TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY;
+    reduceParam.taskPara.Reduce.src = &src;
+    reduceParam.taskPara.Reduce.dst = &dst;
+    reduceParam.taskPara.Reduce.size = 2048;
+    reduceParam.taskPara.Reduce.notifyID = 9;
+    reduceParam.taskPara.Reduce.linkType = DfxLinkType::HCCS_SW;
+    EXPECT_EQ(handler_.FillTaskAdditionInfo(TaskInfo(1, 2, 0, reduceParam, opInfo, false), additionInfo), HCCL_SUCCESS);
+    EXPECT_EQ(additionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_DPU_HCCL_INFO));
+    dpuInfo = reinterpret_cast<MsprofDpuHcclTrack*>(additionInfo.data);
+    EXPECT_EQ(dpuInfo->srcAddr, srcAddr);
+    EXPECT_EQ(dpuInfo->dstAddr, dstAddr);
+    EXPECT_EQ(dpuInfo->dataSize, 2048U);
+    EXPECT_EQ(dpuInfo->notifyID, 9U);
+    EXPECT_EQ(dpuInfo->linkType, 5U);
+
+    // 场景3：非 DPU 任务走 TASK_HCCL_INFO 分支
+    TaskParam sdmaParam{};
+    sdmaParam.taskType = TaskParamType::TASK_SDMA;
+    sdmaParam.taskPara.DMA.src = &src;
+    sdmaParam.taskPara.DMA.dst = &dst;
+    sdmaParam.taskPara.DMA.size = 1024;
+    sdmaParam.taskPara.DMA.notifyID = 3;
+    EXPECT_EQ(handler_.FillTaskAdditionInfo(TaskInfo(1, 2, 0, sdmaParam, opInfo, false), additionInfo), HCCL_SUCCESS);
+    EXPECT_EQ(additionInfo.type, static_cast<uint32_t>(ProfTaskType::TASK_HCCL_INFO));
+    auto* hcclInfo = reinterpret_cast<MsprofHcclInfo*>(additionInfo.data);
+    EXPECT_EQ(hcclInfo->srcAddr, srcAddr);
+    EXPECT_EQ(hcclInfo->dstAddr, dstAddr);
+    EXPECT_EQ(hcclInfo->dataSize, 1024U);
+    EXPECT_EQ(hcclInfo->notifyID, 3U);
 }

@@ -304,6 +304,24 @@ TEST_F(DfxProfilingHandlerLiteTest, Ut_GetTaskDetailInfosFromDfxTaskInfo_When_Rd
     EXPECT_NO_THROW(handler_.GetTaskDetailInfosFromDfxTaskInfo(&taskInfo, taskDetailsInfos, MakeDefaultCtx()));
 }
 
+TEST_F(DfxProfilingHandlerLiteTest, Ut_GetTaskDetailInfosFromDfxTaskInfo_When_DpuWrite_Expect_DmaFieldsFilled)
+{
+    PrepareHandlerInit(handler_);
+    Hccl::DfxTaskInfo taskInfo{};
+    FillDfxTaskInfoForType(taskInfo, static_cast<u8>(Hccl::TaskParamTypeVal::TASK_DPU_WRITE));
+    taskInfo.linkType = 3;
+    taskInfo.taskPara.Dma.srcAddr = 0x5000;
+    taskInfo.taskPara.Dma.dstAddr = 0x6000;
+    taskInfo.taskPara.Dma.size = 2048;
+    MsprofAicpuHcclTaskInfo taskDetailsInfos{};
+    EXPECT_NO_THROW(handler_.GetTaskDetailInfosFromDfxTaskInfo(&taskInfo, taskDetailsInfos, MakeDefaultCtx()));
+    EXPECT_EQ(taskDetailsInfos.srcAddr, 0x5000U);
+    EXPECT_EQ(taskDetailsInfos.dstAddr, 0x6000U);
+    EXPECT_EQ(taskDetailsInfos.dataSize, 2048U);
+    EXPECT_EQ(taskDetailsInfos.linkType, 3U);
+    EXPECT_EQ(taskDetailsInfos.notifyID, DFX_INVALID_U64);
+}
+
 TEST_F(DfxProfilingHandlerLiteTest, Ut_GetTaskDetailInfosFromDfxTaskInfo_When_ReduceInline_Expect_NoThrow)
 {
     PrepareHandlerInit(handler_);

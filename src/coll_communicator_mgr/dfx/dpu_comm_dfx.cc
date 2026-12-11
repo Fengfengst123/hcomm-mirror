@@ -68,8 +68,10 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
 {
     auto dpuOpInfo
         = (ctx.valid && ctx.opIndex != TASK_DFX_OP_INDEX_INVALID) ? GetDpuTaskOpInfo(ctx.opIndex) : GetDpuTaskOpInfo();
-    if (taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY) {
-        if (HandleWNotifyCache(taskParam, handle, dpuOpInfo, ctx)) {
+    if (taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY
+        || taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE
+        || taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY) {
+        if (HandleWriteCache(taskParam, handle, dpuOpInfo, ctx)) {
             return HCCL_SUCCESS;
         }
     }
@@ -77,23 +79,6 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
     if (taskParam.taskType == Hccl::TaskParamType::TASK_DPU_CHANNEL_FENCE
         || taskParam.taskType == Hccl::TaskParamType::TASK_DPU_CHANNEL_DRAIN) {
         return HandleFenceOrDrain(taskParam, handle, dpuOpInfo, ctx);
-    }
-
-    // reduce 任务不参与 W+Notify 聚合缓存：taskPara.Reduce 与 taskPara.DMA 布局不同且不可合并为同一任务；
-    // 但入队前需先刷出该通道已缓存的 W+Notify，否则 DFX 任务顺序会与实际下发顺序相反
-    if (taskParam.taskType == Hccl::TaskParamType::TASK_DPU_WRITE_REDUCE_WITH_NOTIFY) {
-        bool hasPendingWrite = false;
-        {
-            std::lock_guard<std::mutex> lock(pendingWriteMutex_);
-            auto it = pendingWriteInfos_.find(handle);
-            hasPendingWrite = (it != pendingWriteInfos_.end() && it->second.valid);
-        }
-        if (hasPendingWrite) {
-            HcclResult flushRet = HandleFenceOrDrain(taskParam, handle, dpuOpInfo, ctx);
-            if (flushRet != HCCL_SUCCESS) {
-                HCCL_WARNING("[%s] flush cached W+Notify before reduce failed, ret[%d].", __func__, flushRet);
-            }
-        }
     }
 
     // 队列模式带标识上报；legacy 上报点没有，按通道句柄或本域流自分配
@@ -113,7 +98,7 @@ HcclResult DpuCommDfx::AddDpuTaskInfoCallback(const Hccl::TaskParam& taskParam, 
     return enqueueTaskFunc_(id.streamId, id.taskId, localTaskParam, handle, dpuOpInfo);
 }
 
-bool DpuCommDfx::HandleWNotifyCache(
+bool DpuCommDfx::HandleWriteCache(
     const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, const TaskDfxCtx& ctx)
 {
     std::shared_ptr<Hccl::TaskParam> failedTaskParam;
@@ -125,7 +110,7 @@ bool DpuCommDfx::HandleWNotifyCache(
     u32 cachedCount = 0;
     u64 cachedTotalSizeLog = 0;
     u64 failTime = 0;
-    CacheWNotify(
+    CacheWrite(
         taskParam, handle, failedTaskParam, needEnqueueFailed, cached, needFlushCached, cachedTaskParam,
         cachedTotalSize, cachedCount, cachedTotalSizeLog, failTime, ctx);
     if (cached) {
@@ -135,11 +120,11 @@ bool DpuCommDfx::HandleWNotifyCache(
         return true;
     }
     if (needEnqueueFailed) {
-        HcclResult enqueueRet = EnqueueWNotifyFailed(
+        HcclResult enqueueRet = EnqueueWriteFailed(
             handle, dpuOpInfo, needFlushCached, needEnqueueFailed, failTime, cachedTaskParam, cachedTotalSize,
             failedTaskParam, ctx);
         if (enqueueRet != HCCL_SUCCESS) {
-            HCCL_WARNING("[%s] EnqueueWNotifyFailed failed, ret[%d].", __func__, enqueueRet);
+            HCCL_WARNING("[%s] EnqueueWriteFailed failed, ret[%d].", __func__, enqueueRet);
         }
         return true;
     }
@@ -147,7 +132,7 @@ bool DpuCommDfx::HandleWNotifyCache(
     return false;
 }
 
-void DpuCommDfx::CacheWNotify(
+void DpuCommDfx::CacheWrite(
     const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::TaskParam>& failedTaskParam,
     bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
     u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx)
@@ -193,7 +178,7 @@ void DpuCommDfx::CacheWNotify(
     }
 }
 
-HcclResult DpuCommDfx::EnqueueWNotifyFailed(
+HcclResult DpuCommDfx::EnqueueWriteFailed(
     u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, bool needFlushCached, bool needEnqueueFailed, u64 failTime,
     std::shared_ptr<Hccl::TaskParam> cachedTaskParam, u64 cachedTotalSize,
     std::shared_ptr<Hccl::TaskParam> failedTaskParam, const TaskDfxCtx& ctx)
@@ -203,12 +188,11 @@ HcclResult DpuCommDfx::EnqueueWNotifyFailed(
         failedStreamId = GetDpuChannelStreamId(handle);
     }
     if (needFlushCached) {
-        cachedTaskParam->taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
         cachedTaskParam->taskPara.DMA.size = cachedTotalSize;
         cachedTaskParam->endTime = failTime;
         cachedTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
         cachedTaskParam->npuDevId = deviceId_;
-        const TaskIdentity id = AllocLegacyIdentity(Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY, handle);
+        const TaskIdentity id = AllocLegacyIdentity(cachedTaskParam->taskType, handle);
         // 覆盖之后才算 reportStreamId，记录里的流号与入队用的流号才一致
         cachedTaskParam->reportStreamId = GetReportStreamId(id.streamId);
         dpuTaskInfo_ = {id.taskId, id.streamId};
@@ -248,12 +232,11 @@ HcclResult DpuCommDfx::HandleFenceOrDrain(
         }
     }
     if (needEnqueue) {
-        writeTaskParam->taskType = Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY;
         writeTaskParam->taskPara.DMA.size = totalSize;
         writeTaskParam->endTime = taskParam.endTime;
         writeTaskParam->aicpuTaskId = ResolveAicpuTaskId(ctx);
         writeTaskParam->npuDevId = deviceId_;
-        const TaskIdentity id = AllocLegacyIdentity(Hccl::TaskParamType::TASK_DPU_WRITE_WITH_NOTIFY, handle);
+        const TaskIdentity id = AllocLegacyIdentity(writeTaskParam->taskType, handle);
         writeTaskParam->reportStreamId = GetReportStreamId(id.streamId);
         dpuTaskInfo_ = {id.taskId, id.streamId};
         HCCL_INFO(

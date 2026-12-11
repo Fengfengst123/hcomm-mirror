@@ -74,14 +74,14 @@ private:
         }
         return stored - channelStreamIdBase_;
     }
-    bool HandleWNotifyCache(
+    bool HandleWriteCache(
         const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo,
         const TaskDfxCtx& ctx);
-    void CacheWNotify(
+    void CacheWrite(
         const Hccl::TaskParam& taskParam, u64 handle, std::shared_ptr<Hccl::TaskParam>& failedTaskParam,
         bool& needEnqueueFailed, bool& cached, bool& needFlushCached, std::shared_ptr<Hccl::TaskParam>& cachedTaskParam,
         u64& cachedTotalSize, u32& cachedCount, u64& cachedTotalSizeLog, u64& failTime, const TaskDfxCtx& ctx);
-    HcclResult EnqueueWNotifyFailed(
+    HcclResult EnqueueWriteFailed(
         u64 handle, std::shared_ptr<Hccl::DfxOpInfo> dpuOpInfo, bool needFlushCached, bool needEnqueueFailed,
         u64 failTime, std::shared_ptr<Hccl::TaskParam> cachedTaskParam, u64 cachedTotalSize,
         std::shared_ptr<Hccl::TaskParam> failedTaskParam, const TaskDfxCtx& ctx);
