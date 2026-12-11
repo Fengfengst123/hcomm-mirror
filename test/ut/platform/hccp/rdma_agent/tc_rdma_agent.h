@@ -95,6 +95,7 @@ void TcRaRsGetVnicIpInfos();
 void TcRaRsTypicalMrReg();
 void TcRaRsTypicalQpCreate();
 void TcRaHdcRecvHandleSendPktUnsuccess();
+void TcRaHdcRecvHandleSendPktSendFail();
 void TcRaGetTlsEnable();
 void TcRaGetSecRandom();
 void TcRaRsGetSecRandom();

@@ -80,6 +80,10 @@ extern struct HdcInfo gRaHdc[];
 extern int DlHalHdcGetSessionAttr(HDC_SESSION session, int attr, int* value);
 extern hdcError_t
 DlHalHdcRecv(HDC_SESSION session, struct drvHdcMsg* pMsg, int bufLen, UINT64 flag, int* recvBufCount, UINT32 timeout);
+extern hdcError_t DlHalHdcSend(HDC_SESSION session, struct drvHdcMsg* pMsg, UINT64 flag, UINT32 timeout);
+extern hdcError_t DlDrvHdcAllocMsg(HDC_SESSION session, struct drvHdcMsg** ppMsg, int count);
+extern hdcError_t DlDrvHdcFreeMsg(struct drvHdcMsg* msg);
+extern hdcError_t DlDrvHdcAddMsgBuffer(struct drvHdcMsg* msg, char* pBuf, int len);
 extern int MsgHeadCheck(struct MsgHead* sendRcvHead, unsigned int opcode, int rsRet, unsigned int msgDataLen);
 extern void RaHdcMsgHeadCheckDfx(unsigned int phyId, int ret);
 
@@ -1445,14 +1449,99 @@ void TcHdcSendRecvPktRecvTimeout()
 
     // 让 recv 层返回超时（DlHalHdcRecv 未被 init 打桩，可直接覆盖），命中 HDC broken 分支
     mocker((stub_fn_t)DlHalHdcRecv, 10, -DRV_ERROR_WAIT_TIMEOUT);
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_DlHalHdcGetSessionAttr, 10);
+    gDfxAttrQueryCnt = 0;
 
     union OpGetSecRandomData data = {0};
     int ret = RaHdcProcessMsg(RA_RS_GET_SEC_RANDOM, gDevid, (char*)&data, sizeof(union OpGetSecRandomData));
     EXPECT_INT_EQ(ret, -DRV_ERROR_WAIT_TIMEOUT);
     EXPECT_INT_EQ(gRaHdc[gDevid].lastRecvStatus, -DRV_ERROR_WAIT_TIMEOUT);
+    // LLT 下主 recv 超时不进 retry，DFx 由 HdcSendRecvPktRecv 内层失败分支查询 1 次
+    EXPECT_INT_EQ(gDfxAttrQueryCnt, 1);
 
     gRaHdc[gDevid].lastRecvStatus = 0;
     TcHdcTestEnvDeinit();
+}
+
+void TcHdcSyncSendFail()
+{
+    mocker_clean();
+    TcHdcTestEnvInit();
+
+    // 让 send 层失败，经 RaHdcProcessMsg -> HdcSendRecvPkt -> HdcSendRecvPktSend 命中 send 失败分支
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_DlHalHdcGetSessionAttr, 10);
+    mocker((stub_fn_t)DlDrvHdcAllocMsg, 10, 0);
+    mocker((stub_fn_t)DlDrvHdcAddMsgBuffer, 10, 0);
+    mocker((stub_fn_t)DlHalHdcSend, 10, -1);
+    mocker((stub_fn_t)DlDrvHdcFreeMsg, 10, 0);
+    gDfxAttrQueryCnt = 0;
+
+    union OpGetSecRandomData data = {0};
+    int ret = RaHdcProcessMsg(RA_RS_GET_SEC_RANDOM, gDevid, (char*)&data, sizeof(union OpGetSecRandomData));
+    EXPECT_INT_EQ(ret, -1);
+    EXPECT_INT_EQ(gDfxAttrQueryCnt, 1);
+
+    TcHdcTestEnvDeinit();
+}
+
+void TcHdcAsyncRecvPktErr()
+{
+    struct HdcAsyncInfo asyncInfo = {0};
+    unsigned int recvLen = 0;
+
+    asyncInfo.session = (HDC_SESSION)1;
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_DlHalHdcGetSessionAttr, 10);
+    mocker((stub_fn_t)DlDrvHdcAllocMsg, 1, 0);
+    mocker((stub_fn_t)DlHalHdcRecv, 1, -EIO);
+    mocker((stub_fn_t)DlDrvHdcFreeMsg, 1, 0);
+    gDfxAttrQueryCnt = 0;
+
+    int ret = HdcAsyncRecvPkt(&asyncInfo, gDevid, NULL, &recvLen);
+    EXPECT_INT_EQ(ret, -EIO);
+    EXPECT_INT_EQ(gDfxAttrQueryCnt, 1);
+
+    mocker_clean();
+}
+
+void TcHdcAsyncSendPktFail()
+{
+    struct HdcAsyncInfo asyncInfo = {0};
+    char sendBuf[64] = {0};
+
+    asyncInfo.session = (HDC_SESSION)1;
+    (void)pthread_mutex_init(&asyncInfo.sendMutex, NULL);
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_DlHalHdcGetSessionAttr, 10);
+    mocker((stub_fn_t)DlDrvHdcAllocMsg, 1, 0);
+    mocker((stub_fn_t)DlDrvHdcAddMsgBuffer, 1, 0);
+    mocker((stub_fn_t)DlHalHdcSend, 1, -1);
+    mocker((stub_fn_t)DlDrvHdcFreeMsg, 1, 0);
+    gDfxAttrQueryCnt = 0;
+
+    int ret = HdcAsyncSendPkt(&asyncInfo, gDevid, sendBuf, sizeof(sendBuf));
+    EXPECT_INT_EQ(ret, -1);
+    EXPECT_INT_EQ(gDfxAttrQueryCnt, 1);
+
+    mocker_clean();
+    (void)pthread_mutex_destroy(&asyncInfo.sendMutex);
+}
+
+void TcHdcAsyncRecvPktTimeout()
+{
+    struct HdcAsyncInfo asyncInfo = {0};
+    unsigned int recvLen = 0;
+
+    asyncInfo.session = (HDC_SESSION)1;
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_DlHalHdcGetSessionAttr, 10);
+    mocker((stub_fn_t)DlDrvHdcAllocMsg, 1, 0);
+    mocker((stub_fn_t)DlHalHdcRecv, 1, -DRV_ERROR_WAIT_TIMEOUT);
+    mocker((stub_fn_t)DlDrvHdcFreeMsg, 1, 0);
+    gDfxAttrQueryCnt = 0;
+
+    int ret = HdcAsyncRecvPkt(&asyncInfo, gDevid, NULL, &recvLen);
+    EXPECT_INT_EQ(ret, -DRV_ERROR_WAIT_TIMEOUT);
+    EXPECT_INT_EQ(gDfxAttrQueryCnt, 1);
+
+    mocker_clean();
 }
 
 void TcHdcMsgHeadCheckMismatch()

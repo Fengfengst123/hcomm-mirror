@@ -1351,6 +1351,31 @@ void TcRaHdcRecvHandleSendPktUnsuccess()
     mocker_clean();
 }
 
+static char gRaAdpRecvMsg[64];
+static DLLEXPORT drvError_t stub_RaAdpGetMsgBuffer(struct drvHdcMsg* msg, int index, char** pBuf, int* pLen)
+{
+    (void)msg;
+    (void)index;
+    *pBuf = gRaAdpRecvMsg;
+    *pLen = sizeof(gRaAdpRecvMsg);
+    return 0;
+}
+
+void TcRaHdcRecvHandleSendPktSendFail()
+{
+    mocker_clean();
+    mocker(DlDrvHdcAllocMsg, 1, 0);
+    mocker(DlHalHdcRecv, 1, 0);
+    mocker_invoke(DlDrvHdcGetMsgBuffer, stub_RaAdpGetMsgBuffer, 1);
+    mocker(RaHandle, 1, 0);
+    mocker(DlDrvHdcReuseMsg, 1, 0);
+    mocker(DlDrvHdcAddMsgBuffer, 1, 0);
+    mocker(DlHalHdcSend, 1, -1);
+    mocker(DlDrvHdcFreeMsg, 1, 0);
+    RaHdcRecvHandleSendPkt(0);
+    mocker_clean();
+}
+
 void TcRaGetTlsEnable()
 {
     struct RaInfo info = {0};

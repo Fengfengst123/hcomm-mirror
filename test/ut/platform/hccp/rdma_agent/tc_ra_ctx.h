@@ -53,6 +53,7 @@ void TcRaHdcGetTpInfoListAsync();
 void TcRaRsGetTpInfoList();
 void TcRaRsAsyncHdcSessionConnect();
 void TcRaHdcAsyncSendPkt();
+void TcRaHdcAsyncSendPktFail();
 void TcRaHdcPoolAddTask();
 void TcRaHdcAsyncRecvPkt();
 void TcHdcAsyncRecvPkt();

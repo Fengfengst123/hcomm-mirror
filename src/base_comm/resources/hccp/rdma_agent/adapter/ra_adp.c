@@ -1773,8 +1773,10 @@ out:
 
 STATIC int RaSendPkt(struct drvHdcMsg *msgRcv, HDC_SESSION session, void *sendBuf, int sndBufLen)
 {
-    int ret;
     struct drvHdcMsg *msgSnd = NULL;
+    int tmpRet = 0;
+    int value = 0;
+    int ret;
 
     ret = RA_HDC_OPS.reuseMsg(msgRcv);
     CHK_PRT_RETURN(ret, hccp_err("reuse msg failed ret %d", ret), ret);
@@ -1785,25 +1787,33 @@ STATIC int RaSendPkt(struct drvHdcMsg *msgRcv, HDC_SESSION session, void *sendBu
     CHK_PRT_RETURN(ret, hccp_err("add msg buffer failed ret %d", ret), ret);
 
     ret = RA_HDC_OPS.send(session, msgSnd, 0, RA_HDC_RECV_SEND_TIMEOUT);
-    CHK_PRT_RETURN(ret, hccp_err("send msg failed ret %d", ret), ret);
+    if (ret != 0) {
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("send msg failed ret(%d) tmpRet(%d) value(%d)", ret, tmpRet, value);
+        return ret;
+    }
 
     return 0;
 }
 
 STATIC int RecvHandleSendPkt(HDC_SESSION session, unsigned int *closeSession, unsigned int chipId)
 {
-    int ret;
+    int recvBufCnt, sndBufLen, rcvBufLen;
+    struct drvHdcMsg *msgRcv = NULL;
     void *recvBuf = NULL;
     void *sendBuf = NULL;
-    struct drvHdcMsg *msgRcv = NULL;
-    int recvBufCnt, sndBufLen, rcvBufLen;
+    int tmpRet = 0;
+    int value = 0;
+    int ret;
+
     RsSetCtx(chipId);
     ret = RA_HDC_OPS.allocMsg(session, &msgRcv, 1);
     CHK_PRT_RETURN(ret, hccp_err("alloc hdc msg failed ret %d", ret), ret);
 
     ret = RA_HDC_OPS.recv(session, msgRcv, MAX_HDC_DATA, 0, &recvBufCnt, RA_HDC_RECV_SEND_TIMEOUT);
     if (ret) {
-        hccp_warn_others("recv hdc msg unsuccessful, ret %d", ret);
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_warn_others("recv hdc msg unsuccessful, ret(%d) tmpRet(%d) value(%d)", ret, tmpRet, value);
         goto out;
     }
 
@@ -1987,6 +1997,8 @@ int RaHdcAsyncRecvPkt(struct RaHdcAsyncInfo *asyncInfo, unsigned int chipId, voi
     struct drvHdcMsg *msgRcv = NULL;
     void *rcvBuf = NULL;
     int rcvLen = 0;
+    int tmpRet = 0;
+    int value = 0;
     int ret;
 
     ret = RA_HDC_OPS.allocMsg(asyncInfo->hdcSession, &msgRcv, 1);
@@ -1994,7 +2006,8 @@ int RaHdcAsyncRecvPkt(struct RaHdcAsyncInfo *asyncInfo, unsigned int chipId, voi
 
     ret = RA_HDC_OPS.recv(asyncInfo->hdcSession, msgRcv, MAX_HDC_DATA, 0, &rcvLen, RA_HDC_RECV_SEND_TIMEOUT);
     if (ret != 0) {
-        hccp_warn_socket("recv hdc msg unsuccessful ret %d", ret);
+        tmpRet = DlHalHdcGetSessionAttr(asyncInfo->hdcSession, HDC_SESSION_ATTR_DFX, &value);
+        hccp_warn_socket("recv hdc msg unsuccessful ret(%d) tmpRet(%d) value(%d)", ret, tmpRet, value);
         goto out;
     }
 
@@ -2022,6 +2035,8 @@ out:
 int RaHdcAsyncSendPkt(struct RaHdcAsyncInfo *asyncInfo, unsigned int chipId, void *sendBuf, unsigned int sendLen)
 {
     struct drvHdcMsg *msgSnd = NULL;
+    int tmpRet = 0;
+    int value = 0;
     int ret = -EINVAL;
 
     RA_PTHREAD_MUTEX_LOCK(&asyncInfo->sendMutex);
@@ -2045,7 +2060,8 @@ int RaHdcAsyncSendPkt(struct RaHdcAsyncInfo *asyncInfo, unsigned int chipId, voi
 
     ret = RA_HDC_OPS.send(asyncInfo->hdcSession, msgSnd, RA_HDC_WAIT_TIMEOUT, RA_HDC_RECV_SEND_TIMEOUT);
     if (ret != 0) {
-        hccp_err("[async][send_pkt]HDC send err ret(%d) chip_id(%u)", ret, chipId);
+        tmpRet = DlHalHdcGetSessionAttr(asyncInfo->hdcSession, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[async][send_pkt]HDC send err ret(%d) chip_id(%u) tmpRet(%d) value(%d)", ret, chipId, tmpRet, value);
         goto msg_err;
     }
 

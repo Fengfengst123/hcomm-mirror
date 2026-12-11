@@ -39,6 +39,9 @@ extern hdcError_t
 DlHalHdcRecv(HDC_SESSION session, struct drvHdcMsg* pMsg, int bufLen, UINT64 flag, int* recvBufCount, UINT32 timeout);
 extern hdcError_t DlDrvHdcGetMsgBuffer(struct drvHdcMsg* msg, int index, char** pBuf, int* pLen);
 extern hdcError_t DlDrvHdcFreeMsg(struct drvHdcMsg* msg);
+extern hdcError_t DlHalHdcSend(HDC_SESSION session, struct drvHdcMsg* pMsg, UINT64 flag, UINT32 timeout);
+extern hdcError_t DlDrvHdcAddMsgBuffer(struct drvHdcMsg* msg, char* pBuf, int len);
+extern int DlHalHdcGetSessionAttr(HDC_SESSION session, int attr, int* value);
 extern int RaHdcHandleSendPkt(unsigned int chipId, void* recvBuf, unsigned int recvLen);
 extern int DlDrvGetLocalDevIdByHostDevId(uint32_t phyId, uint32_t* devIndex);
 extern int DlHalGetChipInfo(unsigned int devId, halChipInfo* chipInfo);
@@ -735,6 +738,41 @@ void TcRaRsAsyncHdcSessionConnect()
     free(sendRcvBuf2);
 
     mocker_clean();
+}
+
+static int gRaAdpDfxQueryCnt = 0;
+static DLLEXPORT int stub_RaAdpDlHalHdcGetSessionAttr(HDC_SESSION session, int attr, int* value)
+{
+    (void)session;
+    (void)attr;
+    gRaAdpDfxQueryCnt++;
+    if (value != NULL) {
+        *value = 0;
+    }
+    return 0;
+}
+
+void TcRaHdcAsyncSendPktFail()
+{
+    struct RaHdcAsyncInfo asyncInfo = {0};
+    char sendBuf[64] = {0};
+
+    mocker_clean();
+    asyncInfo.hdcSession = (HDC_SESSION)1;
+    (void)pthread_mutex_init(&asyncInfo.sendMutex, NULL);
+    mocker_invoke((stub_fn_t)DlHalHdcGetSessionAttr, (stub_fn_t)stub_RaAdpDlHalHdcGetSessionAttr, 10);
+    mocker((stub_fn_t)DlDrvHdcAllocMsg, 1, 0);
+    mocker((stub_fn_t)DlDrvHdcAddMsgBuffer, 1, 0);
+    mocker((stub_fn_t)DlHalHdcSend, 1, -1);
+    mocker((stub_fn_t)DlDrvHdcFreeMsg, 1, 0);
+    gRaAdpDfxQueryCnt = 0;
+
+    int ret = RaHdcAsyncSendPkt(&asyncInfo, 0, sendBuf, sizeof(sendBuf));
+    EXPECT_INT_EQ(ret, -1);
+    EXPECT_INT_EQ(gRaAdpDfxQueryCnt, 1);
+
+    mocker_clean();
+    (void)pthread_mutex_destroy(&asyncInfo.sendMutex);
 }
 
 void TcRaHdcAsyncSendPkt()

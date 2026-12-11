@@ -189,12 +189,18 @@ STATIC int MsgHeadCheck(struct MsgHead *sendRcvHead, unsigned int opcode, int rs
 static int HdcSendRecvPktSend(struct drvHdcMsg *pMsgSnd, char *sendRcvBuf, unsigned int inBufLen, HDC_SESSION session,
     struct drvHdcMsg **pMsgRcv)
 {
+    int tmpRet = 0;
+    int value = 0;
     int ret;
     ret = RA_HDC_OPS.addMsgBuffer(pMsgSnd, sendRcvBuf, inBufLen);
     CHK_PRT_RETURN(ret != 0, hccp_err("[send][hdc_send_recv_pkt]HDC add msg buffer err ret(%d)", ret), ret);
 
     ret = RA_HDC_OPS.send(session, pMsgSnd, RA_HDC_WAIT_TIMEOUT, RA_HDC_RECV_SEND_TIMEOUT);
-    CHK_PRT_RETURN(ret != 0, hccp_err("[send][hdc_send_recv_pkt]HDC send err ret(%d)", ret), ret);
+    if (ret != 0) {
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[send][hdc_send_recv_pkt]HDC send err ret(%d) tmpRet(%d) value(%d)", ret, tmpRet, value);
+        return ret;
+    }
 
     ret = RA_HDC_OPS.reuseMsg(pMsgSnd);
     CHK_PRT_RETURN(ret != 0, hccp_err("[send][hdc_send_recv_pkt]HDC reuse msg err ret(%d)", ret), ret);
@@ -274,11 +280,15 @@ static int RaHdcRecvRetryMsg(HDC_SESSION session, struct drvHdcMsg *pMsgRcv)
     char *recvBuf = NULL;
     int recvBufCnt = 0;
     int rcvBufLen = 0;
+    int tmpRet = 0;
+    int value = 0;
     int ret;
 
     ret = RA_HDC_OPS.recv(session, pMsgRcv, MAX_HDC_DATA, RA_HDC_WAIT_TIMEOUT, &recvBufCnt, RA_HDC_RETRY_SEND_TIMEOUT);
     if (ret) {
-        hccp_err("[recv][ra_hdc_recv_retry_msg]HDC get retry recv msg failed(%d)", ret);
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[recv][ra_hdc_recv_retry_msg]HDC get retry recv msg failed(%d) tmpRet(%d) value(%d)", ret, tmpRet,
+            value);
         return ret;
     }
 
@@ -307,6 +317,8 @@ static int HdcSendRecvPktRecv(HDC_SESSION session, unsigned int phyId, struct dr
 {
     struct drvHdcMsg *pRetryRcv = NULL;
     int recvBufCnt = 0;
+    int tmpRet = 0;
+    int value = 0;
     int ret;
 
     ret = RA_HDC_OPS.recv(session, pMsgRcv, MAX_HDC_DATA, RA_HDC_WAIT_TIMEOUT, &recvBufCnt, RA_HDC_RECV_SEND_TIMEOUT);
@@ -321,7 +333,10 @@ static int HdcSendRecvPktRecv(HDC_SESSION session, unsigned int phyId, struct dr
         ret = RA_HDC_OPS.recv(session, pMsgRcv, MAX_HDC_DATA, RA_HDC_WAIT_TIMEOUT, &recvBufCnt,
             RA_HDC_RECV_SEND_TIMEOUT);
         if (ret) {
-            hccp_err("[recv][hdc_send_recv_pkt_recv]HDC get msg by first retry failed(%d)", ret);
+            tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+            hccp_err(
+                "[recv][hdc_send_recv_pkt_recv]HDC get msg by first retry failed(%d) phyId(%u) tmpRet(%d) value(%d)",
+                ret, phyId, tmpRet, value);
             RA_HDC_OPS.freeMsg(pRetryRcv);
             return ret;
         }
@@ -342,7 +357,12 @@ static int HdcSendRecvPktRecv(HDC_SESSION session, unsigned int phyId, struct dr
         return ret;
     }
 #endif
-    CHK_PRT_RETURN(ret != 0, hccp_err("[recv][hdc_send_recv_pkt]HDC recv msg err ret(%d)", ret), ret);
+    if (ret != 0) {
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[recv][hdc_send_recv_pkt]HDC recv msg err ret(%d) phyId(%u) tmpRet(%d) value(%d)", ret, phyId, tmpRet,
+            value);
+        return ret;
+    }
 
     ret = RA_HDC_OPS.getMsgBuffer(pMsgRcv, 0, (char **)recvBuf, rcvBufLen);
     CHK_PRT_RETURN(ret != 0,
@@ -416,9 +436,7 @@ STATIC int HdcSendRecvPkt(unsigned int phyId, void *sendRcvBuf, unsigned int inB
     ret = HdcSendRecvPktRecv(session, phyId, pMsgRcv, &recvBuf, &rcvBufLen);
     if (ret == -DRV_ERROR_WAIT_TIMEOUT) {
         gRaHdc[phyId].lastRecvStatus = ret;
-        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
-        hccp_err("[send_recv][pkt]HDC broken, pkt recv err ret(%d) phyId(%u) tmpRet(%d) value(%d)", ret, phyId, tmpRet,
-            value);
+        hccp_err("[send_recv][pkt]HDC broken, pkt recv err ret(%d) phyId(%u)", ret, phyId);
         goto msg_err;
     }
     if (ret) {
@@ -562,6 +580,8 @@ int HdcAsyncSendPkt(struct HdcAsyncInfo *asyncInfo, unsigned int phyId, void *se
 {
     struct drvHdcMsg *pMsgSnd = NULL;
     HDC_SESSION session = NULL;
+    int tmpRet = 0;
+    int value = 0;
     int ret = 0;
 
     RA_PTHREAD_MUTEX_LOCK(&asyncInfo->sendMutex);
@@ -586,7 +606,8 @@ int HdcAsyncSendPkt(struct HdcAsyncInfo *asyncInfo, unsigned int phyId, void *se
 
     ret = RA_HDC_OPS.send(session, pMsgSnd, RA_HDC_WAIT_TIMEOUT, RA_HDC_RECV_SEND_TIMEOUT);
     if (ret != 0) {
-        hccp_err("[async][send_pkt]HDC send err ret(%d) phyId(%u)", ret, phyId);
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[async][send_pkt]HDC send err ret(%d) phyId(%u) tmpRet(%d) value(%d)", ret, phyId, tmpRet, value);
         goto msg_err;
     }
 
@@ -628,7 +649,9 @@ int HdcAsyncRecvPkt(struct HdcAsyncInfo *asyncInfo, unsigned int phyId, void *re
     HDC_SESSION session = NULL;
     int recvBufCnt = 0;
     char *rcvBuf = NULL;
+    int tmpRet = 0;
     int rcvLen = 0;
+    int value = 0;
     int ret = 0;
 
     ret = HdcAsyncPrepareRecvPkt(asyncInfo, phyId, &session, &pMsgRcv);
@@ -639,12 +662,14 @@ int HdcAsyncRecvPkt(struct HdcAsyncInfo *asyncInfo, unsigned int phyId, void *re
     ret = RA_HDC_OPS.recv(session, pMsgRcv, MAX_HDC_DATA, RA_HDC_WAIT_TIMEOUT, &recvBufCnt, RA_HDC_RECV_SEND_TIMEOUT);
     // occur hdc time out when async session was closed before async request done
     if (ret == -DRV_ERROR_WAIT_TIMEOUT) {
-        hccp_run_warn("[async][recv_pkt]HDC recv timeout, phyId(%u)", phyId);
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_run_warn("[async][recv_pkt]HDC recv timeout, phyId(%u) tmpRet(%d) value(%d)", phyId, tmpRet, value);
         goto msg_err;
     }
 
     if (ret != 0) {
-        hccp_err("[async][recv_pkt]HDC recv err ret(%d) phyId(%u)", ret, phyId);
+        tmpRet = DlHalHdcGetSessionAttr(session, HDC_SESSION_ATTR_DFX, &value);
+        hccp_err("[async][recv_pkt]HDC recv err ret(%d) phyId(%u) tmpRet(%d) value(%d)", ret, phyId, tmpRet, value);
         asyncInfo->lastRecvStatus = ret;
         goto msg_err;
     }
