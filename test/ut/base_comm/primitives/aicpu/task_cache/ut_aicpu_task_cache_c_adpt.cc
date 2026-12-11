@@ -145,6 +145,7 @@ protected:
     void TearDown() override
     {
         GlobalMockObject::verify();
+        AicpuTaskCacheManager::ResetCacheContext();
         SetTaskExceptionEnable(savedTaskExceptionEnable_);
         Hccl::DfxProfilingHandlerLite::GetInstance().SetProL1On(savedProfL1State_);
         AicpuTaskCacheManager::aicpuTaskCache.ClearEntry("c_adpt_tag_1");
@@ -1056,6 +1057,84 @@ TEST_F(HcommAicpuTsTaskCacheCAdptTest, End_CacheMissWithSubmittedEntry_ReturnsSu
     EXPECT_EQ(AicpuTaskCacheManager::cacheTag, std::string(""));
     EXPECT_FALSE(AicpuTaskCacheManager::isHit);
     EXPECT_EQ(AicpuTaskCacheManager::cacheEntryPtr, nullptr);
+}
+
+TEST_F(HcommAicpuTsTaskCacheCAdptTest, Recording_OverLimitStopsSqeAndWqeCaptureAndPreservesOtherEntries)
+{
+    AicpuTaskCache& cache = AicpuTaskCacheManager::aicpuTaskCache;
+    const uint64_t baseAddrs[] = {TEST_BASE_ADDR_0, TEST_BASE_ADDR_1};
+    const uint64_t sizes[] = {TEST_MEM_SIZE_0, TEST_MEM_SIZE_1};
+    bool isHit = true;
+    ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_tag_1", &isHit), HCCL_SUCCESS);
+    ASSERT_FALSE(isHit);
+    AicpuTaskCacheEntry* committed = AicpuTaskCacheManager::cacheEntryPtr;
+    ASSERT_NE(committed, nullptr);
+    ASSERT_EQ(committed->InitCacheEntry(baseAddrs, sizes, 2), HCCL_SUCCESS);
+    ASSERT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_tag_1"), HCCL_SUCCESS);
+    const uint64_t committedBytes = cache.cacheBytes_;
+
+    const std::vector<uint8_t> sqe = MakeSqeArray(Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT);
+    Hccl::UdmaSqeWrite wqe{};
+    wqe.comm.opcode = static_cast<uint8_t>(Hccl::UdmaSqOpcode::UDMA_OPC_READ);
+    const std::vector<Hccl::WqeTask> wqeTasks{Hccl::WqeTask(wqe)};
+    const Hccl::DbSqeProfInfo profInfo{};
+    for (bool stopOnSqe : {true, false}) {
+        SCOPED_TRACE(stopOnSqe);
+        ASSERT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_tag_2", &isHit), HCCL_SUCCESS);
+        ASSERT_FALSE(isHit);
+        AicpuTaskCacheEntry* entry = AicpuTaskCacheManager::cacheEntryPtr;
+        ASSERT_NE(entry, nullptr);
+        ASSERT_EQ(entry->InitCacheEntry(baseAddrs, sizes, 2), HCCL_SUCCESS);
+        const uint64_t initBytes = entry->GetEntryBytes();
+        ASSERT_EQ(
+            AicpuTaskCacheManager::AddSqeArray(
+                rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                g_defaultTransportTypes.data()),
+            HCCL_SUCCESS);
+        ASSERT_GT(entry->GetEntryBytes(), initBytes);
+        const uint64_t sqeBytes = entry->GetEntryBytes() - initBytes;
+        const uint64_t entryLimit = AicpuTaskCacheManager::MAX_RECORDING_ENTRY_BYTES;
+        ASSERT_LT(sqeBytes, entryLimit);
+
+        // 不实际分配 10 MiB；这一批恰好填满单条目限额，不受已提交条目占用的影响。
+        entry->entryBytes_ = entryLimit - sqeBytes;
+        ASSERT_EQ(
+            AicpuTaskCacheManager::AddSqeArray(
+                rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                g_defaultTransportTypes.data()),
+            HCCL_SUCCESS);
+        ASSERT_TRUE(AicpuTaskCacheManager::NeedCacheTask());
+        ASSERT_EQ(entry->GetEntryBytes(), entryLimit);
+
+        // 下一批录制完成后超过单条目限额，应立即丢弃整个条目。
+        if (stopOnSqe) {
+            ASSERT_EQ(
+                AicpuTaskCacheManager::AddSqeArray(
+                    rtsqPtr_, aicpuTsThread_, 1, sqe.data(), 0, g_defaultTransports.data(), g_defaultLinkTypes.data(),
+                    g_defaultTransportTypes.data()),
+                HCCL_SUCCESS);
+        } else {
+            ASSERT_EQ(
+                AicpuTaskCacheManager::AddWqeArray(
+                    ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, profInfo),
+                HCCL_SUCCESS);
+        }
+        EXPECT_FALSE(AicpuTaskCacheManager::NeedCacheTask());
+        EXPECT_EQ(AicpuTaskCacheManager::cacheEntryPtr, nullptr);
+        EXPECT_EQ(cache.cacheHashMap_.count("c_adpt_tag_2"), 0U);
+        EXPECT_EQ(cache.cacheBytes_, committedBytes);
+
+        // 反压下发过程中，WQE 的录制判断可能早于触发超限的 SQE 下发。
+        EXPECT_EQ(
+            AicpuTaskCacheManager::AddWqeArray(ubConnLite_.get(), ubTransport_.get(), wqeTasks, 0, 0, false, profInfo),
+            HCCL_SUCCESS);
+        EXPECT_EQ(HcommAicpuTsTaskCacheEnd("c_adpt_tag_2"), HCCL_SUCCESS);
+        EXPECT_TRUE(AicpuTaskCacheManager::cacheTag.empty());
+    }
+
+    EXPECT_EQ(HcommAicpuTsTaskCacheLookup("c_adpt_tag_1", &isHit), HCCL_SUCCESS);
+    EXPECT_TRUE(isHit);
+    EXPECT_EQ(AicpuTaskCacheManager::cacheEntryPtr, committed);
 }
 
 TEST_F(HcommAicpuTsTaskCacheCAdptTest, End_SubmitFailureRemovesEntryWithoutChangingCommittedCacheBytes)

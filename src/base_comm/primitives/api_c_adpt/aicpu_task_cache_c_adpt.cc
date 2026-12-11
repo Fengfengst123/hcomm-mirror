@@ -48,9 +48,7 @@ void DiscardUnsubmittedTaskCacheEntry(const char* tag)
             HCCL_ERROR("[%s] ClearEntry failed, ret[%d]", __func__, ret);
         }
     }
-    AicpuTaskCacheManager::cacheEntryPtr = nullptr;
-    AicpuTaskCacheManager::cacheTag.clear();
-    AicpuTaskCacheManager::isHit = false;
+    AicpuTaskCacheManager::ResetCacheContext();
 }
 
 HcclResult ParseTaskCacheArgs(
@@ -122,6 +120,7 @@ HcommResult HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
     CHK_PTR_NULL(isHit);
 
     // 记录当前tag, 后续校验tag一致性
+    AicpuTaskCacheManager::ResetCacheContext();
     AicpuTaskCacheManager::cacheTag = tag;
 
     // 注意: 相同tag的算子一定不会被多个aicpu kernel threads同时展开,
@@ -131,7 +130,6 @@ HcommResult HcommAicpuTsTaskCacheLookup(const char* tag, bool* isHit)
 
     // 查询tag对应的cache entry
     replayThreadPins.clear();
-    AicpuTaskCacheManager::cacheEntryPtr = nullptr;
     CHK_RET(AicpuTaskCacheManager::aicpuTaskCache.FindEntry(tag, &AicpuTaskCacheManager::cacheEntryPtr));
     if (AicpuTaskCacheManager::cacheEntryPtr != nullptr
         && !AicpuTaskCacheManager::cacheEntryPtr->TryPinReplayThreads(replayThreadPins)) {
@@ -230,34 +228,37 @@ HcommResult HcommAicpuTsTaskCacheEnd(const char* tag)
 
     HcclResult ret = HCCL_SUCCESS;
     do {
-        // Aicpu task cache容量未满
-        if (AicpuTaskCacheManager::cacheEntryPtr != nullptr) {
-            // 提交cache entry, 更新cache entry内部信息
-            ret = AicpuTaskCacheManager::cacheEntryPtr->SubmitCacheEntry();
-            if (ret != HCCL_SUCCESS) {
-                HCCL_ERROR("[HcommAicpuTsTaskCacheEnd] SubmitCacheEntry error,ret[%d]", ret);
-                // 残缺entry不可被后续Lookup命中，且尚未计入cacheBytes_。
-                const HcclResult clearRet = AicpuTaskCacheManager::aicpuTaskCache.ClearEntry(tag, false);
-                if (clearRet != HCCL_SUCCESS) {
-                    HCCL_ERROR("[HcommAicpuTsTaskCacheEnd] ClearEntry error,ret[%d]", clearRet);
-                }
-                break;
-            }
-
-            // 更新cache空间消耗
-            const uint64_t entryBytes = AicpuTaskCacheManager::cacheEntryPtr->GetEntryBytes();
-            ret = AicpuTaskCacheManager::aicpuTaskCache.IncCacheBytes(
-                AicpuTaskCacheManager::cacheTag.c_str(), entryBytes);
-            CHK_PRT_BREAK(
-                ret != HCCL_SUCCESS, HCCL_ERROR("[HcommAicpuTsTaskCacheEnd] IncCacheBytes error, ret[%d]", ret),
-                (void)0);
+        AicpuTaskCacheEntry* entry = AicpuTaskCacheManager::cacheEntryPtr;
+        if (entry == nullptr) {
+            break;
         }
+        AicpuTaskCache& cache = AicpuTaskCacheManager::aicpuTaskCache;
+
+        ret = entry->SubmitCacheEntry();
+        if (ret != HCCL_SUCCESS) {
+            HCCL_ERROR("[HcommAicpuTsTaskCacheEnd] SubmitCacheEntry error,ret[%d]", ret);
+            // 残缺entry不可被后续Lookup命中，且尚未计入cacheBytes_。
+            const HcclResult clearRet = cache.ClearEntry(tag, false);
+            if (clearRet != HCCL_SUCCESS) {
+                HCCL_ERROR("[HcommAicpuTsTaskCacheEnd] ClearEntry error,ret[%d]", clearRet);
+            }
+            break;
+        }
+
+        // Submit 可能新增 notify 元数据。这里只检查当前条目，不比较全局剩余容量。
+        const uint64_t entryBytes = entry->GetEntryBytes();
+        if (entryBytes > AicpuTaskCacheManager::MAX_RECORDING_ENTRY_BYTES) {
+            HCCL_WARNING(
+                "[%s] discard entry over limit after submit, cacheTag[%s], entryBytes[%llu], entryLimit[%llu]",
+                __func__, tag, entryBytes, AicpuTaskCacheManager::MAX_RECORDING_ENTRY_BYTES);
+            ret = cache.ClearEntry(tag, false);
+            break;
+        }
+        ret = cache.IncCacheBytes(tag, entryBytes);
     } while (0);
 
     // 重置cache上下文
-    AicpuTaskCacheManager::cacheTag.clear();
-    AicpuTaskCacheManager::isHit = false;
-    AicpuTaskCacheManager::cacheEntryPtr = nullptr;
+    AicpuTaskCacheManager::ResetCacheContext();
 
     return ret;
 }
@@ -306,9 +307,7 @@ HcommResult HcommAicpuTsTaskCacheExecute(const char* tag, void** addrs, uint64_t
     }
 
     // 重置cache上下文
-    AicpuTaskCacheManager::cacheTag.clear();
-    AicpuTaskCacheManager::isHit = false;
-    AicpuTaskCacheManager::cacheEntryPtr = nullptr;
+    AicpuTaskCacheManager::ResetCacheContext();
 
     return ret;
 }
@@ -329,10 +328,7 @@ HcommResult HcommAicpuTsTaskCacheClear(const char* tag)
     // 被清除的条目可能正是当前线程命中待回放的条目，pins 无条件释放
     replayThreadPins.clear();
     if (strcmp(AicpuTaskCacheManager::cacheTag.c_str(), tag) == 0) {
-        // 重置cache上下文
-        AicpuTaskCacheManager::cacheTag.clear();
-        AicpuTaskCacheManager::isHit = false;
-        AicpuTaskCacheManager::cacheEntryPtr = nullptr;
+        AicpuTaskCacheManager::ResetCacheContext();
     }
 
     return HCCL_SUCCESS;

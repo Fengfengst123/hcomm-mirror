@@ -31,7 +31,7 @@ public:
     HcclResult AddEntry(const char* cacheTag, AicpuTaskCacheEntry** entryPtrPtr); // 如果cache满了, 则设置nullptr
     HcclResult IncCacheBytes(const char* cacheTag, const uint64_t entryBytes);
 
-    // 提交失败的entry尚未通过IncCacheBytes计入容量，清理时不扣减cacheBytes_。
+    // 未通过IncCacheBytes计入容量的entry，清理时不扣减cacheBytes_。
     HcclResult ClearEntry(const char* cacheTag, bool updateCacheBytes = true);
 
 private:

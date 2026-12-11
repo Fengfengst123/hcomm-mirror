@@ -25,11 +25,13 @@ namespace hcomm {
 class AicpuTaskCacheManager {
 public:
     using GetChannelRemoteRankIdCallback = HcclResult (*)(ChannelHandle channelHandle, u32& remoteRankId);
+    static constexpr uint64_t MAX_RECORDING_ENTRY_BYTES = AicpuTaskCache::AICPU_TASK_CACHE_CAPACITY;
 
     // 注意: 由于存在全局线程变量, 这里不适用单例模式
 
-    // cache miss且cache容量未满
+    // 当前 cache miss 仍在录制。
     static bool NeedCacheTask();
+    static void ResetCacheContext();
 
     static HcclResult AddWqeArray(
         Hccl::UbConnLite* ubConnLitePtr, Hccl::UbTransportLiteImpl* ubTransportLiteImplPtr,
@@ -60,7 +62,7 @@ public:
     static AicpuTaskCache aicpuTaskCache;
 
     // 单个通信域aicpu kfc线程独立使用的全局线程变量 (仅声明)
-    // Case 1: isHit == false && cacheEntryPtr == nullptr -> aicpu task cache未命中且容量已满, 不进行cache
+    // Case 1: isHit == false && cacheEntryPtr == nullptr -> 未命中且未开始或已停止录制
     // Case 2: isHit == false && cacheEntryPtr != nullptr -> aicpu task cache未命中, 创建新的cache entry
     // Case 3: isHit == true && cacheEntryPtr != nullptr -> aicpu task cache命中, 使用已有cache entry刷新下发task
     static thread_local std::string cacheTag;
@@ -68,6 +70,8 @@ public:
     static thread_local AicpuTaskCacheEntry* cacheEntryPtr;
 
 private:
+    static HcclResult StopRecordingOverLimit();
+    static thread_local bool recordingStopped_;
     static std::atomic<GetChannelRemoteRankIdCallback> getChannelRemoteRankIdCallback_;
 };
 

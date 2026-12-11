@@ -21,13 +21,31 @@ AicpuTaskCache AicpuTaskCacheManager::aicpuTaskCache;
 thread_local std::string AicpuTaskCacheManager::cacheTag = "";
 thread_local bool AicpuTaskCacheManager::isHit = false;
 thread_local AicpuTaskCacheEntry* AicpuTaskCacheManager::cacheEntryPtr = nullptr;
+thread_local bool AicpuTaskCacheManager::recordingStopped_ = false;
 std::atomic<AicpuTaskCacheManager::GetChannelRemoteRankIdCallback>
     AicpuTaskCacheManager::getChannelRemoteRankIdCallback_{nullptr};
 
-bool AicpuTaskCacheManager::NeedCacheTask()
+bool AicpuTaskCacheManager::NeedCacheTask() { return !isHit && cacheEntryPtr != nullptr; }
+
+void AicpuTaskCacheManager::ResetCacheContext()
 {
-    // cache miss且cache容量未满
-    return !isHit && cacheEntryPtr != nullptr;
+    cacheTag.clear();
+    isHit = false;
+    cacheEntryPtr = nullptr;
+    recordingStopped_ = false;
+}
+
+HcclResult AicpuTaskCacheManager::StopRecordingOverLimit()
+{
+    HCCL_WARNING(
+        "[AicpuTaskCacheManager][%s] entry exceeded limit after recording batch, discard cacheTag[%s], "
+        "recordedBytes[%llu], entryLimit[%llu]",
+        __func__, cacheTag.c_str(), cacheEntryPtr->GetEntryBytes(), MAX_RECORDING_ENTRY_BYTES);
+    // 只丢弃未记账的录制副本。保留 tag，供本轮 End 校验；后续任务继续下发。
+    CHK_RET(aicpuTaskCache.ClearEntry(cacheTag.c_str(), false));
+    cacheEntryPtr = nullptr;
+    recordingStopped_ = true;
+    return HCCL_SUCCESS;
 }
 
 HcclResult AicpuTaskCacheManager::AddWqeArray(
@@ -35,6 +53,10 @@ HcclResult AicpuTaskCacheManager::AddWqeArray(
     const std::vector<Hccl::WqeTask>& wqeTasks, const uint32_t streamId, const uint32_t dbSqeIdx,
     const bool isReportTask, const Hccl::DbSqeProfInfo& dbSqeProfInfo)
 {
+    // WQE 展开期间可能触发其他流的 SQE 下发，导致录制停止；旧的录制快照不能阻止 doorbell 下发。
+    if (recordingStopped_) {
+        return HCCL_SUCCESS;
+    }
     // 注意: 只有需要cache task时, UbTransportLiteImpl才会调用本函数
     CHK_PRT_RET(
         NeedCacheTask() == false,
@@ -44,9 +66,11 @@ HcclResult AicpuTaskCacheManager::AddWqeArray(
         HCCL_E_INTERNAL);
 
     CHK_PTR_NULL(ubConnLitePtr);
-
     CHK_RET(cacheEntryPtr->AddWqeArray(
         ubConnLitePtr, ubTransportLiteImplPtr, wqeTasks, streamId, dbSqeIdx, isReportTask, dbSqeProfInfo));
+    if (cacheEntryPtr->GetEntryBytes() > MAX_RECORDING_ENTRY_BYTES) {
+        return StopRecordingOverLimit();
+    }
 
     return HCCL_SUCCESS;
 }
@@ -56,6 +80,9 @@ HcclResult AicpuTaskCacheManager::AddSqeArray(
     const uint8_t* sqeArray, const uint32_t streamId, const u64* sqeTransports, const u8* sqeLinkTypes,
     const u8* sqeTransportTypes)
 {
+    if (recordingStopped_) {
+        return HCCL_SUCCESS;
+    }
     // 注意: 只有需要cache task时, RtsqA5才会调用本函数
     CHK_PRT_RET(
         NeedCacheTask() == false,
@@ -69,9 +96,11 @@ HcclResult AicpuTaskCacheManager::AddSqeArray(
     CHK_PTR_NULL(sqeTransports);
     CHK_PTR_NULL(sqeLinkTypes);
     CHK_PTR_NULL(sqeTransportTypes);
-
     CHK_RET(cacheEntryPtr->AddSqeArray(
         rtsqPtr, thread, sqeCount, sqeArray, streamId, sqeTransports, sqeLinkTypes, sqeTransportTypes));
+    if (cacheEntryPtr->GetEntryBytes() > MAX_RECORDING_ENTRY_BYTES) {
+        return StopRecordingOverLimit();
+    }
 
     return HCCL_SUCCESS;
 }
