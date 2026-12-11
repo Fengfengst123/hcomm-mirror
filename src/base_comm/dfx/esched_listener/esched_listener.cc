@@ -20,6 +20,7 @@
 #include "log.h"
 #include "securec.h"
 #include "esched_event_pub.h"
+#include "common/dev_type_utils_pub.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,6 +47,11 @@ EschedEventListener::~EschedEventListener() { (void)Deinit(); }
 HcclResult EschedEventListener::Register(HcommExceptionCallback cb, void* userData)
 {
     CHK_PTR_NULL(cb);
+    /* 仅 950 及后续代际支持 host 侧回调注册 */
+    if (!hcomm::EqualToOrGreaterThan950().value_or(false)) {
+        HCCL_RUN_WARNING("[EschedEventListener][%s] device generation not supported, register not supported", __func__);
+        return HCCL_E_NOT_SUPPORT;
+    }
     /* 检测几个依赖的弱符号是否加载成功，若未成功则不继续注册，向上返回不支持 */
     if (halEschedSubscribeEvent == nullptr || halEschedWaitEvent == nullptr || halGetHostID == nullptr) {
         eschedFatal_ = true;
@@ -97,6 +103,10 @@ HcclResult EschedEventListener::Unregister(HcommExceptionCallback cb)
 
 void EschedEventListener::OnHostThreadAlloc(int32_t userDevId, uint32_t threadNum, const ThreadHandle* threads)
 {
+    /* 仅 950 及后续代际启用 host 监听，其他版本直接跳过 */
+    if (!hcomm::EqualToOrGreaterThan950().value_or(false)) {
+        return;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     if (deiniting_) {
         return;

@@ -55,6 +55,8 @@ protected:
         listener.listenerStarted_ = true;
         listener.running_ = true;
         listener.deiniting_ = false;
+        /* 桩设备类型为 950，使 EqualToOrGreaterThan950() 返回 true，放行 Register/OnHostThreadAlloc 的代际门控 */
+        MOCKER(hrtGetDeviceType).stubs().with(outBound(DevType::DEV_TYPE_950)).will(returnValue(HCCL_SUCCESS));
     }
 
     void TearDown() override
