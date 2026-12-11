@@ -250,13 +250,13 @@ HcclResult HcomCheckAlltoAllVCExternalMem(
     if (hasSend) {
         RPT_INPUT_ERR(
             sendBuf == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-            std::vector<std::string>({"HcomCheckAlltoAllVCExternalMem", "nullptr", "sendBuf", "not nullptr"}));
+            std::vector<std::string>({"AlltoAllVC", "nullptr", "sendBuf", "not nullptr"}));
         CHK_PTR_NULL(sendBuf);
     }
     if (hasRecv) {
         RPT_INPUT_ERR(
             recvBuf == nullptr, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-            std::vector<std::string>({"HcomCheckAlltoAllVCExternalMem", "nullptr", "recvBuf", "not nullptr"}));
+            std::vector<std::string>({"AlltoAllVC", "nullptr", "recvBuf", "not nullptr"}));
         CHK_PTR_NULL(recvBuf);
     }
     return HCCL_SUCCESS;
@@ -331,7 +331,7 @@ HcclResult HcomCheckReduceDataType(const HcclDataType dataType, const HcclReduce
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
                 std::vector<std::string>(
-                    {"HcomCheckReduceDataType", GetDataTypeEnumStr(dataType), "dataType", "float16, float32, int32"}));
+                    {"Reduce", GetDataTypeEnumStr(dataType), "dataType", "float16, float32, int32"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s] and data "
                 "type[%s] for Op[%s]",
@@ -345,8 +345,7 @@ HcclResult HcomCheckReduceDataType(const HcclDataType dataType, const HcclReduce
         if (dataType == HCCL_DATA_TYPE_INT16) {
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-                std::vector<std::string>(
-                    {"HcomCheckReduceDataType", GetDataTypeEnumStr(dataType), "dataType", "float16, float32"}));
+                std::vector<std::string>({"Reduce", GetDataTypeEnumStr(dataType), "dataType", "float16, float32"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s]",
                 LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_INVALID_ARGUMENT.c_str(),
@@ -357,7 +356,7 @@ HcclResult HcomCheckReduceDataType(const HcclDataType dataType, const HcclReduce
         if (dataType == HcclDataType::HCCL_DATA_TYPE_INT16 && op != HcclReduceOp::HCCL_REDUCE_SUM) {
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-                std::vector<std::string>({"HcomCheckReduceDataType", GetReduceOpEnumStr(op), "op", "sum"}));
+                std::vector<std::string>({"Reduce", GetReduceOpEnumStr(op), "op", "sum"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s] for Op[%s]",
                 LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_INVALID_ARGUMENT.c_str(),
@@ -386,7 +385,7 @@ HcomCheckOpParam(const char* tag, const u64 count, const HcclDataType dataType, 
     HcclResult ret = HcomCheckGroupName(group);
     RPT_INPUT_ERR(
         ret != HCCL_SUCCESS, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-        std::vector<std::string>({tag, group, "group", "non-empty string with only letters, dights, and underscores"}));
+        std::vector<std::string>({tag, group, "group", "non-empty string with only letters, digits, and underscores"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -417,7 +416,7 @@ HcclResult HcomCheckOpParam(const char* tag, const u64 count, const HcclDataType
     RPT_INPUT_ERR(
         ret != HCCL_SUCCESS, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
-            {"HcomCheckTag", tag == nullptr ? "nullptr" : tag, "tag",
+            {"Collective communication operator", tag == nullptr ? "nullptr" : tag, "tag",
              "supported operation name (e.g., \"AllReduce\", \"AllGather\")"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,

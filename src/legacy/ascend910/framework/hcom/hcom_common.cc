@@ -471,7 +471,7 @@ HcclResult HcomCreateGroup(const char* group, u32 rankNum, u32* rankIds)
     CHK_PTR_NULL(group);
     HcclResult ret = HcomCheckGroupName(group);
     RPT_INPUT_ERR(
-        ret != HCCL_SUCCESS, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "value"}),
+        ret != HCCL_SUCCESS, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
             {"HcomCreateGroup",
              {group, strnlen(group, GROUP_NAME_MAX_LEN + 1)},
@@ -1287,8 +1287,8 @@ HcclResult HcomSetGradFusionBySize(const char* group, u32 segmentNum, const floa
     RPT_INPUT_ERR(
         bRet, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
-            {"HcomSetGradFusionBySize", std::to_string(0), "segmentNum",
-             "must be a positive integer (greater than 0)"}));
+            {"HcomSetGradFusionBySize", std::to_string(segmentNum), "segmentNum",
+             "a positive integer (greater than 0)"}));
     CHK_PRT_RET(
         bRet,
         HCCL_ERROR(
@@ -1587,7 +1587,10 @@ HcclResult HcomCheckInitClusterInfo(const char* rankTableM, const char* identify
     RPT_INPUT_ERR(
         ret != HCCL_SUCCESS, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
-            {"HcomInit", {identify, strnlen(identify, IDENTIFY_MAX_LEN + 1)}, "identify", "a valid node identifier"}));
+            {"HcomInit",
+             {identify, strnlen(identify, IDENTIFY_MAX_LEN + 1)},
+             "identify",
+             "a non-empty string of no more than 127 characters"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(

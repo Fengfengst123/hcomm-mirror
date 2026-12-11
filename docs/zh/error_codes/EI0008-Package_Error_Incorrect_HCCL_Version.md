@@ -5,7 +5,7 @@
 报错格式如下，占位符%s的含义依次为模块名、本端版本、对端版本：
 
 ```text
-The %s versions are inconsistent. The local %s, while the remote %s.
+The %s versions are inconsistent. The local version is %s, while the remote version is %s.
 ```
 
 报错示例1如下：
@@ -17,7 +17,7 @@ The ops (cann-hccl) versions are inconsistent. The local version is 9.2.0 (versi
 报错示例2如下：
 
 ```text
-The Toolkit (cann-hcomm) and ops (cann-hccl) versions are inconsistent. The local Toolkit (cann-hcomm) version is 9.1.0 and ops (cann-hccl) version is 9.1.0 (version file: /usr/local/Ascend/cann-9.2.0/share/info/hccl/version.info), while the remote Toolkit (cann-hcomm) version is 9.2.0 and ops (cann-hccl) version is 9.2.0.
+The Toolkit (cann-hcomm) and ops (cann-hccl) versions are inconsistent. The local version is Toolkit (cann-hcomm): 9.1.0, ops (cann-hccl): 9.1.0 (version file: /usr/local/Ascend/cann-9.1.0/share/info/hccl/version.info), while the remote version is Toolkit (cann-hcomm): 9.2.0, ops (cann-hccl): 9.2.0.
 ```
 
 ## 解决方法

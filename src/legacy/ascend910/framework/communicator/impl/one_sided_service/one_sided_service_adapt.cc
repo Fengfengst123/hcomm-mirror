@@ -281,7 +281,7 @@ HcclResult HcclExchangeMemDesc(
         timeoutIsInvalid, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
             {"HcclExchangeMemDesc", std::to_string(timeout), "timeout",
-             "-1(never timeout) or any integer greater than or equal 0"}));
+             "-1(never timeout) or any integer greater than or equal to 0"}));
     CHK_PRT_RET(
         timeoutIsInvalid,
         HCCL_ERROR(
@@ -677,7 +677,7 @@ HcclResult HcclCommPrepare(HcclComm comm, const HcclPrepareConfig* prepareConfig
         timeoutIsInvalid, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
         std::vector<std::string>(
             {"HcclCommPrepare", std::to_string(timeout), "prepareConfig",
-             "-1(never timeout) or any integer greater than or equal 0"}));
+             "-1(never timeout) or any integer greater than or equal to 0"}));
     CHK_PRT_RET(
         timeoutIsInvalid,
         HCCL_ERROR(

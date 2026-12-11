@@ -319,8 +319,8 @@ HcclResult CheckDeviceId(const std::vector<RankInfo_t>& rankList, u32 deviceNum,
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                     std::vector<std::string>(
-                        {std::to_string(it->deviceInfo.devicePhyId),
-                         +" \"Device Id of server Id " + tmpServerId + " \" ", "is unique"}));
+                        {std::to_string(it->deviceInfo.devicePhyId), "\"Device Id of server Id " + tmpServerId + "\"",
+                         "a unique device ID"}));
                 HCCL_ERROR(
                     "[%s][%s]errNo[0x%016llx] check ranklist[%u], device id repeat for one server",
                     LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(), HCOM_ERROR_CODE(HCCL_E_PARA),
@@ -367,8 +367,7 @@ HcclResult CheckRankListInfo(const std::vector<RankInfo_t>& rankList)
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                 std::vector<std::string>(
                     {std::to_string(rankList[index].rankId), "rank_id",
-                     "is less than the communication size " + std::to_string(rankList.size())
-                         + " and must be unique"}));
+                     "a unique value less than the communication size " + std::to_string(rankList.size())}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] rankList[%u] rankId[%u] error", LOG_KEYWORDS_INIT_GROUP.c_str(),
                 LOG_KEYWORDS_RANKTABLE_CHECK.c_str(), HCOM_ERROR_CODE(HCCL_E_PARA), index, rankList[index].rankId);
@@ -391,8 +390,7 @@ HcclResult CheckRankIpFamily(const std::vector<RankInfo_t>& rankList)
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                     std::vector<std::string>(
-                        {std::to_string(rankList[index].hostIp.GetFamily()),
-                         " \"Device Id of server Id " + rankList[index].serverId + "\" ", "is unique"}));
+                        {rankList[index].hostIp.GetReadableAddress(), "host_ip", "a valid IPv4 or IPv6 address"}));
                 errormessage = "Value " + std::to_string(rankList[index].hostIp.GetFamily())
                                + " for rankTable variable \"Device Id of "
                                  "server Id "
@@ -407,8 +405,8 @@ HcclResult CheckRankIpFamily(const std::vector<RankInfo_t>& rankList)
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                     std::vector<std::string>(
-                        {std::to_string(rankList[index].hostIp.GetFamily()),
-                         " \"Device Id of server Id " + rankList[index].serverId + "\" ", "is unique"}));
+                        {rankList[index].hostIp.GetReadableAddress(), "host_ip",
+                         "the same IP address family (IPv4 or IPv6) as other ranks"}));
                 errormessage = "Value " + std::to_string(rankList[index].hostIp.GetFamily())
                                + " for rankTable variable \"Device Id of "
                                  "server Id "
@@ -433,12 +431,7 @@ HcclResult CheckRankIpFamily(const std::vector<RankInfo_t>& rankList)
             if ((iter.GetFamily() != AF_INET) && (iter.GetFamily() != AF_INET6)) {
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
-                    std::vector<std::string>(
-                        {std::to_string(rankList[index].hostIp.GetFamily()),
-                         " \"Device Id of "
-                         "server Id "
-                             + rankList[index].serverId + " \" ",
-                         "is unique"}));
+                    std::vector<std::string>({iter.GetReadableAddress(), "device_ip", "a valid IPv4 or IPv6 address"}));
                 errormessage = "Value " + std::to_string(rankList[index].hostIp.GetFamily())
                                + " for rankTable variable \"Device Id of "
                                  "server Id "

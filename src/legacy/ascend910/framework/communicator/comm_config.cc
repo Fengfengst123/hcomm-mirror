@@ -264,7 +264,7 @@ HcclResult CommConfig::SetConfigBufferSize(const CommConfigHandle& config)
             true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
             std::vector<std::string>(
                 {"HcclCommInitRootInfoConfig", std::to_string(config.bufferSize), "hcclBufferSize",
-                 "should be equal to or greater than 1(MB)"}));
+                 "an integer greater than or equal to 1(MB)"}));
         HCCL_ERROR(
             "[%s][%s] The configuration of hcclBufferSize[%u(MB)] is invalid, which should be "
             "greater than %u(MB).",
@@ -290,7 +290,7 @@ HcclResult CommConfig::SetConfigDeterministic(const CommConfigHandle& config)
             true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
             std::vector<std::string>(
                 {"HcclCommInitRootInfoConfig", std::to_string(config.deterministic), "hcclDeterministic",
-                 "should be 0(disable) , 1(enable) or 2(strict)"}));
+                 "0(disable), 1(enable), or 2(strict)"}));
         HCCL_ERROR(
             "[%s][%s] The configuration of hcclDeterministic[%u] is invalid, "
             "which should be 0(disable) , 1(enable) or 2(strict).",

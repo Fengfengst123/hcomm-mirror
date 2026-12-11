@@ -158,23 +158,20 @@ static std::vector<std::string> GetVersionErrMessage(const std::string& localVer
     bool hcclDiff = (localHcclVersion != remoteHcclVersion);
     if (hcommDiff && !hcclDiff) {
         // 将版本号拆分为hcomm版本号和hccl版本号, 构造ErrMessage
-        // The %s versions are inconsistent. The local %s, while the remote %s.
-        versionErrMessage
-            = {"Toolkit (cann-hcomm)", "version is " + localHcommVersion, "version is " + remoteHcommVersion};
+        // The %s versions are inconsistent. The local version is %s, while the remote version is %s.
+        versionErrMessage = {"Toolkit (cann-hcomm)", localHcommVersion, remoteHcommVersion};
     } else if (!hcommDiff && hcclDiff) {
-        versionErrMessage = {"ops (cann-hccl)", "version is " + localHcclVersion, "version is " + remoteHcclVersion};
+        versionErrMessage = {"ops (cann-hccl)", localHcclVersion, remoteHcclVersion};
     } else if (hcommDiff && hcclDiff) {
         versionErrMessage
             = {"Toolkit (cann-hcomm) and ops (cann-hccl)",
-               "Toolkit (cann-hcomm) version is " + localHcommVersion + " and ops (cann-hccl) version is "
-                   + localHcclVersion,
-               "Toolkit (cann-hcomm) version is " + remoteHcommVersion + " and ops (cann-hccl) version is "
-                   + remoteHcclVersion};
+               "Toolkit (cann-hcomm): " + localHcommVersion + ", ops (cann-hccl): " + localHcclVersion,
+               "Toolkit (cann-hcomm): " + remoteHcommVersion + ", ops (cann-hccl): " + remoteHcclVersion};
     } else {
         // 拆分版本号字符串失败, 构造为原版的ErrMessage
         // The HCCL versions are inconsistent. The local version is %s, while the remote version is %s.
         HCCL_ERROR("[RankConsistentcyChecker][GetVersionErrMessage]Failed to split the version string.");
-        versionErrMessage = {"HCCL", "version is " + localVersion, "version is " + remoteVersion};
+        versionErrMessage = {"HCCL", localVersion, remoteVersion};
     }
     return versionErrMessage;
 }

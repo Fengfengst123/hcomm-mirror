@@ -15,6 +15,13 @@ Getting socket times out. Reason:
 This node (server 192.168.200.100, device ID 1) detects that srcRank (server 192.168.200.100, device ID 1) fails to connect to dstRank (server 192.168.200.100, device ID 0). Continue to analyze the fault based on the logs of srcRank and dstRank.1. If the link setup timeout is reported on both ends, check the network connectivity between the two ends.2. If dstRank reports other exceptions, locate the cause based on the exception information of dstRank.3. If dstRank does not report any error, the possible cause is that the service process is suspended or exits in advance.
 ```
 
+## Possible Cause
+
+1. The peer rank does not respond to the connection request within the timeout interval.
+2. The network between the local node and the peer node is abnormal, or the HCCL_SOCKET_IFNAME environment variable is configured incorrectly.
+
 ## Solution
 
-Please locate the issue as prompted in the Reason.
+1. Check whether all ranks in the communication have been started and whether the processes on the peer node are running normally.
+2. Based on the reason in the error message, check the network connectivity between the two nodes.
+3. Check whether the HCCL_SOCKET_IFNAME environment variable is correctly configured and whether the network port is normal.

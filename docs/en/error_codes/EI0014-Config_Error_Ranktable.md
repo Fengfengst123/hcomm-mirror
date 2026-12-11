@@ -16,8 +16,8 @@ Value [192.168.200.1000] for ranktable variable [IP] is invalid. Expected value:
 
 ## Possible Cause
 
-Failed to verify the content of the ranktable file, possibly due to inconsistency between the file content and the actual device information.
+Failed to verify the content of the rank table file, possibly due to inconsistency between the file content and the actual device information.
 
 ## Solution
 
-Try again with a valid cluster configuration in the ranktable file. Ensure that the configuration matches the operating environment.
+Try again with a valid cluster configuration in the rank table file. Ensure that the configuration matches the operating environment.

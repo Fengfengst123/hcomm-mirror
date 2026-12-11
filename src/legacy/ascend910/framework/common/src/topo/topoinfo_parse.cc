@@ -181,8 +181,8 @@ HcclResult TopoInfoParse::CheckInterServerDeviceId()
                 RPT_INPUT_ERR(
                     true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                     std::vector<std::string>(
-                        {std::to_string(it->devicePhyId), " \"Device Id of server Id " + it->serverId + " \" ",
-                         "is unique"}));
+                        {std::to_string(it->devicePhyId), "\"Device Id of server Id " + it->serverId + "\"",
+                         "a unique device ID"}));
                 HCCL_ERROR(
                     "[%s][%s]errNo[0x%016llx] check ranklist[%u], device id repeat for one server",
                     LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(), HCOM_ERROR_CODE(HCCL_E_PARA),
@@ -305,7 +305,7 @@ HcclResult TopoInfoParse::CheckServerInnerRankInfo()
             RPT_INPUT_ERR(
                 true, "EI0014", std::vector<std::string>({"value", "variable", "expect"}),
                 std::vector<std::string>(
-                    {selectedDevice, " \"Device Id of server Id " + serverId_ + " \" ", "is unique"}));
+                    {selectedDevice, "\"Device Id of server Id " + serverId_ + "\"", "a unique device ID"}));
             HCCL_ERROR(
                 "[%s][%s] %s", LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_RANKTABLE_CHECK.c_str(),
                 errormessage.c_str());

@@ -1200,7 +1200,7 @@ HcclResult HcclCommunicator::CheckReduceDataType(const HcclDataType dataType, co
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
                 std::vector<std::string>(
-                    {"CheckReduceDataType", GetDataTypeEnumStr(dataType), "dataType",
+                    {"Reduce", GetDataTypeEnumStr(dataType), "dataType",
                      "HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT32, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s] and data "
@@ -1215,7 +1215,7 @@ HcclResult HcclCommunicator::CheckReduceDataType(const HcclDataType dataType, co
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
                 std::vector<std::string>(
-                    {"CheckReduceDataType", GetDataTypeEnumStr(dataType), "dataType",
+                    {"Reduce", GetDataTypeEnumStr(dataType), "dataType",
                      "HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT32, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s]",
@@ -1227,7 +1227,7 @@ HcclResult HcclCommunicator::CheckReduceDataType(const HcclDataType dataType, co
         if (dataType == HcclDataType::HCCL_DATA_TYPE_INT16 && op != HcclReduceOp::HCCL_REDUCE_SUM) {
             RPT_INPUT_ERR(
                 true, "EI0003", std::vector<std::string>({"ccl_op", "value", "parameter", "expect"}),
-                std::vector<std::string>({"CheckReduceDataType", GetReduceOpEnumStr(op), "op", "sum"}));
+                std::vector<std::string>({"Reduce", GetReduceOpEnumStr(op), "op", "sum"}));
             HCCL_ERROR(
                 "[%s][%s]errNo[0x%016llx] device type[%d] does not support the data type[%s] for Op[%s]",
                 LOG_KEYWORDS_TASK_EXEC.c_str(), LOG_KEYWORDS_INVALID_ARGUMENT.c_str(),

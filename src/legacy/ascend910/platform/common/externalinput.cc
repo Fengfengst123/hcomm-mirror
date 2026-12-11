@@ -450,7 +450,7 @@ HcclResult InitEnvVarParam()
         std::vector<std::string>(
             {GET_ENV(MM_ENV_HCCL_OP_RETRY_PARAMS), "HCCL_OP_RETRY_PARAMS",
              "format must be: \"MaxCnt:cnt,HoldTime:time,IntervalTime:time\"."
-             "cnt range is [1, 10], time range is [0, 60000]"}));
+             "cnt range is [1, 10], time range is [0, 60000]ms"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -1041,7 +1041,8 @@ HcclResult SetHccLExecTimeOut(const char* execTimeOutStr, const HcclExecTimeoutS
         RPT_ENV_ERR(
             true, "EI0001", std::vector<std::string>({"value", "env", "expect"}),
             std::vector<std::string>(
-                {std::string(execTimeOutStr), "HCCL_EXEC_TIMEOUT", "a valid number in the specified range"}));
+                {std::string(execTimeOutStr), "HCCL_EXEC_TIMEOUT",
+                 "a non-negative number in seconds with at most two decimal places"}));
         return HCCL_E_PARA;
     }
     DevType deviceType = DevType::DEV_TYPE_COUNT;
@@ -1129,7 +1130,7 @@ HcclResult SetMasterInfo(
     if (ret != HCCL_SUCCESS || g_externalInput.masterInfo.port > HOST_PORT_MAX) {
         RPT_ENV_ERR(
             HCCL_E_PARA, "EI0001", std::vector<std::string>({"value", "env", "expect"}),
-            std::vector<std::string>({masterPort, "CM_CHIEF_PORT", "a unsigned number less than the max port num"}));
+            std::vector<std::string>({masterPort, "CM_CHIEF_PORT", "an unsigned number in the range [0, 65520]"}));
         HCCL_ERROR(
             "[%s][%s]errNo[0x%016llx] option masterPort[CM_CHIEF_PORT] error, %s errorno[%d]",
             LOG_KEYWORDS_INIT_GROUP.c_str(), LOG_KEYWORDS_ENV_CONFIG.c_str(), HCOM_ERROR_CODE(ret), "out of range",
@@ -1147,7 +1148,7 @@ HcclResult SetMasterInfo(
         RPT_ENV_ERR(
             HCCL_E_PARA, "EI0001", std::vector<std::string>({"value", "env", "expect"}),
             std::vector<std::string>(
-                {masterDeviceId, "CM_CHIEF_DEVICE", "a unsigned number less than the max device num"}));
+                {masterDeviceId, "CM_CHIEF_DEVICE", "an unsigned number less than the max device num"}));
         HCCL_ERROR(
             "[%s][%s]errNo[0x%016llx] option master device id[CM_CHIEF_DEVICE] error, masterDeviceId[%s]"
             "errorno[%d]",

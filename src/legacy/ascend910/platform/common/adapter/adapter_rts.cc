@@ -1641,7 +1641,7 @@ HcclResult hrtEventCreate([[maybe_unused]] aclrtEvent* event)
     aclError ret = aclrtCreateEvent(event);
     RPT_ENV_ERR(
         ret != ACL_SUCCESS, "EI0007", std::vector<std::string>({"resource_type", "resource_info"}),
-        std::vector<std::string>({"event", "null"}));
+        std::vector<std::string>({"event", "EventCreate"}));
 
     HCCL_DEBUG("Call aclrtCreateEvent, return value[%d], para: event[%p]", ret, *event);
     CHK_PRT_RET(

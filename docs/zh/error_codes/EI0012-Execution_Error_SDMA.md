@@ -5,13 +5,13 @@
 报错格式如下，占位符%s的含义依次为对端Rank信息、基础信息、任务信息、通信域信息：
 
 ```text
-SDMA memory copy task exception occurred. Remote rank: %s. Base information: %s. Task information: %s. Communicator information: %s.
+A data transmission (SDMA) exception occurred during the execution of the communication operator. Remote rank: %s. Base information: %s. Task information: %s. Communicator information: %s.
 ```
 
 报错示例如下：
 
 ```text
-SDMA memory copy task exception occurred. Remote rank: [4800]. Base information: [streamID:[44], taskID[2], taskType[Memcpy], tag[AllReduce_group_name_0], AlgType(level 0-1-2):[ring-ring-NHR].]. Task information: [src:[0x320000], dst:[0x12c088120000], size:[0x320000], notify id:[0xffffffffffffffff], link type:[OnChip], remote rank:[local]]. Communicator information: [group:[group_name_0], user define information[Unspecified], rankSize[16], rankId[13]].
+A data transmission (SDMA) exception occurred during the execution of the communication operator. Remote rank: [4800]. Base information: [streamID:[44], taskID[2], taskType[Memcpy], tag[AllReduce_group_name_0], AlgType(level 0-1-2):[ring-ring-NHR].]. Task information: [src:[0x320000], dst:[0x12c088120000], size:[0x320000], notify id:[0xffffffffffffffff], link type:[OnChip], remote rank:[local]]. Communicator information: [group:[group_name_0], user define information[Unspecified], rankSize[16], rankId[13]].
 ```
 
 ## 可能原因

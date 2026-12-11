@@ -136,7 +136,7 @@ HcclResult InitEnvParam()
         ret != HCCL_SUCCESS, "EI0001", std::vector<std::string>({"value", "env", "expect"}),
         std::vector<std::string>(
             {dfsConfigEnv, "HCCL_DFS_CONFIG",
-             "comma-separated key-value pairs (e.g., cluter_heartbeat=on,stuck_detection=off)"}));
+             "comma-separated key-value pairs (e.g., cluster_heartbeat:on,stuck_detection:off)"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(
@@ -216,7 +216,8 @@ HcclResult InitEnvParam()
     std::string envValue = env ? std::string(env) : "null";
     RPT_ENV_ERR(
         ret != HCCL_SUCCESS, "EI0001", std::vector<std::string>({"value", "env", "expect"}),
-        std::vector<std::string>({envValue, "HCCL_DEBUG_CONFIG", "ALG,TASK,RESOURCE(optionally prefixed with'^'"}));
+        std::vector<std::string>(
+            {envValue, "HCCL_DEBUG_CONFIG", "ALG, TASK or RESOURCE, optionally prefixed with '^'"}));
     CHK_PRT_RET(
         ret != HCCL_SUCCESS,
         HCCL_ERROR(

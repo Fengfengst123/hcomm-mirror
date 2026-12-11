@@ -23,15 +23,15 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Value %s for environment variable %s is invalid. Expected value: %s.",
       "Arglist": "value,env,expect",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "1. The value of the environment variable does not meet the format or range requirement.\r\n2. The environment variable is not applicable to the current product or version.",
+        "Solution": "1. Check the environment variable name, the entered value and the expected value in the error message, then set the environment variable to a valid value and retry.\r\n2. For detailed troubleshooting guidance, search for the keyword \"EI0001\" on https://www.hiascend.com/document/."
       }
     },
     {
       "errClass": "HCCL Errors",
       "errTitle": "Communication_Error_Timeout",
       "ErrCode": "EI0002",
-      "ErrMessage": "A timeout occurs when the Notify register waits for execution. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
+      "ErrMessage": "A timeout occurred when the communication operator was waiting for the peer rank. Waiting peer rank: %s; task information: %s; communication operator information: %s; communicator: %s.",
       "Arglist": "remote_rankid, base_information, task_information, group_rank_content",
       "suggestion": {
         "Possible Cause": "1. An exception occurs during the execution on some NPUs in the cluster. As a result, collective communication operation failed.\r\n2. The execution speed on some NPU in the cluster is too slow to complete a communication operation within the timeout interval. (The default timeout interval is 1800s. You can set the interval by using HCCL_EXEC_TIMEOUT.)\r\n3. The number of training samples of each NPU is inconsistent.\r\n4. Packet loss or other connectivity problems occur on the communication link.",
@@ -45,8 +45,8 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Failed to verify parameters of operator %s. Value %s for parameter %s is invalid. The expected value is %s.",
       "Arglist": "ccl_op,value,parameter,expect",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "1. The parameter value passed to the collective communication operator does not meet the requirement, for example, the data type is not supported or the count is 0.\r\n2. The pointer passed to the operator is null.",
+        "Solution": "1. Check the operator name, parameter name, entered value and expected value in the error message, then modify the parameters in the training script and retry.\r\n2. For detailed troubleshooting guidance, search for the keyword \"EI0003\" on https://www.hiascend.com/document/."
       }
     },
     {
@@ -56,19 +56,19 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Failed to parse the ranktable file %s. Reason: %s",
       "Arglist": "ranktable_path, error_reason",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "1. The rank table file does not exist, the permission is insufficient, or the JSON format is incorrect.\r\n2. The content of the rank table file does not match the actual environment, for example, the rank information is incorrect.",
+        "Solution": "1. Check the file path and the reason in the error message, and ensure that the rank table file exists, is readable, and complies with the JSON format.\r\n2. Check the content of the rank table file and ensure that the server and device information in the file matches the actual environment."
       }
     },
     {
-      "errClass": "HCCL Errors ",
+      "errClass": "HCCL Errors",
       "errTitle": "Invalid_Argument",
       "ErrCode": "EI0005",
       "ErrMessage": "The parameters of operator %s are inconsistent between ranks, parameter %s is %s on the local rank and %s on the remote rank.",
       "Arglist": "ccl_op,para_name,local_para,remote_para",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "For detailed troubleshooting guidance, search for the keyword \"EI0005\" on https://www.hiascend.com/document/."
+        "Possible Cause": "1. The parameter values (such as data type, data count, and operator type) of the same communication operator are inconsistent between the local rank and the remote rank.\r\n2. The communication operators called by different ranks are inconsistent, or the calling sequence is inconsistent.",
+        "Solution": "1. Check the parameter name and the values on both ends in the error message, and ensure that the local and remote ranks use the same parameter values.\r\n2. Check the training script to ensure that all ranks call the same communication operators in the same sequence.\r\n3. For detailed troubleshooting guidance, search for the keyword \"EI0005\" on https://www.hiascend.com/document/."
       }
     },
     {
@@ -78,8 +78,8 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Getting socket times out. Reason: %s",
       "Arglist": "reason",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "1. The peer rank does not respond to the connection request within the timeout interval.\r\n2. The network between the local node and the peer node is abnormal, or the HCCL_SOCKET_IFNAME environment variable is configured incorrectly.",
+        "Solution": "1. Check whether all ranks in the communication have been started and whether the processes on the peer node are running normally.\r\n2. Check the reason in the error message, and check the network connectivity between the two nodes.\r\n3. Check whether the HCCL_SOCKET_IFNAME environment variable is correctly configured and whether the network port is normal."
       }
     },
     {
@@ -89,15 +89,15 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Failed to allocate resource %s with info %s. Reason: Resources are exhausted.",
       "Arglist": "resource_type, resource_info",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "The communication resources (such as QPs, streams, links, and memory) of the NPU or host are used up.",
+        "Solution": "1. Check the resource type and information in the error message, and release the communication resources that are no longer used, for example, destroy the idle communicators.\r\n2. Reduce the number of processes or communication domains on the node and retry."
       }
     },
     {
       "errClass": "HCCL Errors",
       "errTitle": "Package_Error_Incorrect_HCCL_Version",
       "ErrCode": "EI0008",
-      "ErrMessage": "The %s versions are inconsistent. The local %s, while the remote %s.",
+      "ErrMessage": "The %s versions are inconsistent. The local version is %s, while the remote version is %s.",
       "Arglist": "inconsistent_package, local_version, remote_version",
       "suggestion": {
         "Possible Cause": "N/A",
@@ -141,7 +141,7 @@ const std::string hcomm_g_msg = R"(
       "errClass": "HCCL Errors",
       "errTitle": "Execution_Error_SDMA",
       "ErrCode": "EI0012",
-      "ErrMessage": "SDMA memory copy task exception occurred. Remote rank: %s. Base information: %s. Task information: %s. Communicator information: %s.",
+      "ErrMessage": "A data transmission (SDMA) exception occurred during the execution of the communication operator. Remote rank: %s. Base information: %s. Task information: %s. Communicator information: %s.",
       "Arglist": "remote_rankid, base_information, task_information, group_rank_content",
       "suggestion": {
         "Possible Cause": "1. Network connection exception occurred during the SDMA task execution.\n2. The peer process exits abnormally.\n3. The input or output memory address is not allocated, the actual allocated size is smaller than the input data size, or the memory is freed before the operator execution is complete.",
@@ -166,8 +166,8 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Value %s for ranktable variable %s is invalid. Expected value: %s.",
       "Arglist": "value, variable, expect",
       "suggestion": {
-        "Possible Cause": "Failed to verify the content of the ranktable file, possibly due to inconsistency between the file content and the actual device information.",
-        "Solution": "Try again with a valid cluster configuration in the ranktable file. Ensure that the configuration matches the operating environment."
+        "Possible Cause": "Failed to verify the content of the rank table file, possibly due to inconsistency between the file content and the actual device information.",
+        "Solution": "Try again with a valid cluster configuration in the rank table file. Ensure that the configuration matches the operating environment."
       }
     },
     {
@@ -188,8 +188,8 @@ const std::string hcomm_g_msg = R"(
       "ErrMessage": "Value %s for config %s is invalid. Expected value: %s.",
       "Arglist": "value, variable, expect",
       "suggestion": {
-        "Possible Cause": "N/A",
-        "Solution": "N/A"
+        "Possible Cause": "1. The value of the configuration item does not meet the format or range requirement.\r\n2. The communication-related configuration of the local rank is inconsistent with that of other ranks.",
+        "Solution": "1. Check the configuration item name, the entered value and the expected value in the error message, then set the configuration item to a valid value and retry.\r\n2. Ensure that the communication-related configuration items are consistent on all ranks."
       }
     },
     {

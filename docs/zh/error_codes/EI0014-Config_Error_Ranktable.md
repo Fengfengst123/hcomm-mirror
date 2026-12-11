@@ -16,8 +16,8 @@ Value [192.168.200.1000] for ranktable variable [IP] is invalid. Expected value:
 
 ## 可能原因
 
-无法验证ranktable文件的内容，可能是由于文件内容与实际设备信息不一致所致。
+无法验证rank table文件的内容，可能是由于文件内容与实际设备信息不一致所致。
 
 ## 解决方法
 
-请尝试使用ranktable文件中有效的集群配置。确保该配置与运行环境相匹配。
+请尝试使用rank table文件中有效的集群配置。确保该配置与运行环境相匹配。
