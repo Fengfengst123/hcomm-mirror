@@ -54,6 +54,15 @@ void StubServiceRptInputErr(std::string error_code, std::vector<std::string> key
     g_serviceCapturedErrorCode = error_code;
 }
 
+// Socket::Close 调用计数：用于断言 Shutdown 不关闭连接、Disconnect 才关闭。
+// 每条用例在 SetUp 中清零、TearDown 中再清零，避免残留影响后续用例
+int g_socketCloseCalls = 0;
+void CountSocketClose(Socket* socket)
+{
+    (void)socket;
+    ++g_socketCloseCalls;
+}
+
 } // namespace
 
 class RankInfoDetectServiceTest : public testing::Test {
@@ -66,6 +75,7 @@ protected:
     {
         std::cout << "A Test case in RankInfoDetectService SetUP" << std::endl;
         g_recvAgentIdNextRank = 0;
+        g_socketCloseCalls = 0;
         // 初始化模拟 Socket 句柄
         hccpSocketHandle = new int(0);
         MOCKER(HrtRaSocketInit).stubs().with(mockcpp::any(), mockcpp::any()).will(returnValue(hccpSocketHandle));
@@ -102,6 +112,8 @@ protected:
         // 释放动态资源
         delete hccpSocketHandle;
         delete rankInfoDetectService_;
+        // 清理全局计数，避免残留到后续用例
+        g_socketCloseCalls = 0;
         std::cout << "A Test case in RankInfoDetectService TearDown" << std::endl;
     }
 
@@ -1620,6 +1632,26 @@ TEST_F(RankInfoDetectServiceTest, Ut_TriggerGrowCollect_When_Shutdown_Expect_E_I
     EXPECT_EQ(HCCL_E_INTERNAL, rankInfoDetectService_->TriggerGrowCollect(1));
     EXPECT_EQ(RankInfoDetectService::GrowState::SHUTDOWN, rankInfoDetectService_->GetGrowState());
     EXPECT_FALSE(rankInfoDetectService_->IsSupportGrowLoop());
+}
+
+// Shutdown 不关闭已建连接：service 线程可能正拿着连接快照在收发，Close 会释放其正在使用的
+// fdHandle（use-after-free）。连接保留在 connSockets_ 中，待线程 join 之后由 Disconnect 统一关闭。
+TEST_F(RankInfoDetectServiceTest, Ut_Shutdown_When_HasConnections_Expect_ConnSocketsNotClosed)
+{
+    IpAddress hostIp = rankInfoDetectService_->serverSocket_->GetLocalIp();
+    rankInfoDetectService_->connSockets_["0"] = std::make_shared<Socket>(
+        hccpSocketHandle, hostIp, 12301, hostIp, "rank_info_test_0", SocketRole::SERVER, NicType::DEVICE_NIC_TYPE);
+    MOCKER_CPP(&Socket::Close).stubs().will(invoke(CountSocketClose));
+
+    EXPECT_EQ(HCCL_SUCCESS, rankInfoDetectService_->Shutdown());
+    // 连接原样保留在 connSockets_ 中，没有被关闭
+    EXPECT_EQ(0, g_socketCloseCalls);
+    EXPECT_EQ(1U, rankInfoDetectService_->connSockets_.size());
+
+    // 模拟 service 线程已 join：此时 Disconnect 才关闭连接
+    EXPECT_EQ(HCCL_SUCCESS, rankInfoDetectService_->Disconnect());
+    EXPECT_EQ(1, g_socketCloseCalls);
+    EXPECT_TRUE(rankInfoDetectService_->connSockets_.empty());
 }
 
 // 验证 Grow 线程仅可从 STARTING 发布 IDLE，终态不可重新就绪

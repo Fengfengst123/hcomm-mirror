@@ -290,22 +290,10 @@ HcclResult RankInfoDetectService::Shutdown()
         EXCEPTION_CATCH(
             serverSocket_->StopListen(), HCCL_ERROR("[RankInfoDetectService::%s] StopListen exception", __func__));
     }
-    // 关闭已建立的连接，打断 Grow中可能阻塞在已建连接上的 recv/send，
-    // 确保 serviceThread_ 不会因阻塞 recv/send 而无法退出，避免 join 永久阻塞。
-    std::vector<std::shared_ptr<Socket>> socketsToClose;
+
     {
         std::lock_guard<std::mutex> lock(connMtx_);
-        socketsToClose.reserve(connSockets_.size());
-        for (auto& iter : connSockets_) {
-            socketsToClose.push_back(iter.second);
-        }
         newAgentIds_.clear();
-    }
-    for (auto& socket : socketsToClose) {
-        if (socket != nullptr) {
-            EXCEPTION_CATCH(
-                socket->Close(), HCCL_ERROR("[RankInfoDetectService::%s] connSocket Close exception", __func__));
-        }
     }
     return HCCL_SUCCESS;
 }
