@@ -66,6 +66,7 @@ HcclResult HcclCommGrow(
 
 - 仅支持Ascend 950PR&950DT系列产品。
 - 仅支持基于rootInfo方式创建的通信域。由[HcclCommInitClusterInfo](HcclCommInitClusterInfo.md)或[HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md)创建的通信域不支持扩容。
+- 子通信域暂不支持静态扩缩容。创建子通信域的接口请参见[HcclCreateSubCommConfig](HcclCreateSubCommConfig.md)。
 - 扩容前必须同步所有相关Stream，确保原通信域上没有在途集合通信、点对点通信或资源操作。
 - 所有参与者必须调用本接口，并传入相同的`nRanks`、`rootInfo`和`config`。
 - 所有存活rank和新rank必须在同一轮扩容中完成调用。任一参与者未启动、未调用或参数不一致，可能导致拓扑信息收集不完整、建链失败或等待超时。

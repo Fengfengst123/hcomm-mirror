@@ -58,6 +58,7 @@ HcclResult HcclCommGetRootInfo(HcclComm comm, HcclRootInfo *rootInfo)
 ## Constraints
 
 - This API is supported only on Ascend 950PR&950DT products.
+- Sub-communicators do not currently support static scale-in or scale-out. For the API used to create a sub-communicator, see [HcclCreateSubCommConfig](HcclCreateSubCommConfig.md).
 - Call this API before scale-out. The service selects one surviving rank to perform the call and distributes the obtained `rootInfo` to all surviving ranks and new ranks.
 - If the current root is valid, the rank on which the root resides is advised to perform the call. If the root has become invalid, one surviving rank must perform the call to trigger root reselection.
 - Multiple ranks must not trigger root reselection concurrently.

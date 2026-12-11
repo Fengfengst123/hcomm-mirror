@@ -68,6 +68,7 @@ HcclResult HcclCommShrink(
 
 - This API is supported only on Ascend 950PR&950DT products.
 - Only communicators created by using rootInfo are supported. Communicators created by [HcclCommInitClusterInfo](HcclCommInitClusterInfo.md) or [HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md) do not support scale-in.
+- Sub-communicators do not currently support static scale-in or scale-out. For the API used to create a sub-communicator, see [HcclCreateSubCommConfig](HcclCreateSubCommConfig.md).
 - Before scale-in, synchronize all related streams to ensure that no collective communication, point-to-point communication, or resource operation is in flight on `comm`.
 - All surviving ranks must call this API and pass the same `excludeRanksList`, `excludeRanksCount`, and `config`.
 - All participants must complete the call in the same scale-in round. If any surviving rank does not call the API or passes inconsistent parameters, the communicator membership view may differ among ranks.

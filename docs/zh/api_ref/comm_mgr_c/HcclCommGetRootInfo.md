@@ -56,6 +56,7 @@ HcclResult HcclCommGetRootInfo(HcclComm comm, HcclRootInfo *rootInfo)
 ## 约束说明
 
 - 仅支持Ascend 950PR&950DT系列产品。
+- 子通信域暂不支持静态扩缩容。创建子通信域的接口请参见[HcclCreateSubCommConfig](HcclCreateSubCommConfig.md)。
 - 本接口应在扩容前调用，由业务侧选择一个存活rank执行，并将获取到的`rootInfo`分发给所有存活rank和新rank。
 - 如果当前root有效，建议由root所在rank调用；如果root已失效，必须由一个存活rank调用以触发root重选。
 - 不能由多个rank并发触发root重选。

@@ -68,6 +68,7 @@ HcclResult HcclCommGrow(
 
 - This API is supported only on Ascend 950PR&950DT products.
 - Only communicators created by using rootInfo are supported. Communicators created by [HcclCommInitClusterInfo](HcclCommInitClusterInfo.md) or [HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md) do not support scale-out.
+- Sub-communicators do not currently support static scale-in or scale-out. For the API used to create a sub-communicator, see [HcclCreateSubCommConfig](HcclCreateSubCommConfig.md).
 - Before scale-out, synchronize all related streams to ensure that no collective communication, point-to-point communication, or resource operation is in flight on the original communicator.
 - All participants must call this API and pass the same `nRanks`, `rootInfo`, and `config`.
 - All surviving ranks and new ranks must complete the call in the same scale-out round. If any participant does not start, does not call the API, or passes inconsistent parameters, topology information collection may be incomplete, link establishment may fail, or the operation may time out.

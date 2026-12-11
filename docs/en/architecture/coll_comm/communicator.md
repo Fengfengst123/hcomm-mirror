@@ -36,6 +36,8 @@ This section lists only the communication domain scale-in and scale-out interfac
 
 ## Static Scale-in and Scale-out
 
+Sub-communicators do not currently support static scale-in or scale-out. For the API used to create a sub-communicator, see [HcclCreateSubCommConfig](../../api_ref/comm_mgr_c/HcclCreateSubCommConfig.md).
+
 ### Scale-in
 
 During scale-in, all surviving ranks call [HcclCommShrink](../../api_ref/comm_mgr_c/HcclCommShrink.md) to exclude the specified ranks from the current communication domain. The rank IDs in the new communication domain are renumbered contiguously in ascending order of the original rank IDs.

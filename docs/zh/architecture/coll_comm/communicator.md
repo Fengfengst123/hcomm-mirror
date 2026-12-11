@@ -36,6 +36,8 @@
 
 ## 静态扩缩容
 
+子通信域暂不支持静态扩缩容。创建子通信域的接口请参见[HcclCreateSubCommConfig](../../api_ref/comm_mgr_c/HcclCreateSubCommConfig.md)。
+
 ### 缩容
 
 缩容由所有存活rank调用[HcclCommShrink](../../api_ref/comm_mgr_c/HcclCommShrink.md)，从当前通信域中剔除指定rank。新通信域的rank编号按照原rank ID升序连续重排。

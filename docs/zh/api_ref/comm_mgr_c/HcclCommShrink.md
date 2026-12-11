@@ -66,6 +66,7 @@ HcclResult HcclCommShrink(
 
 - 仅支持Ascend 950PR&950DT系列产品。
 - 仅支持由rootInfo方式创建的通信域。由[HcclCommInitClusterInfo](HcclCommInitClusterInfo.md)或[HcclCommInitClusterInfoConfig](HcclCommInitClusterInfoConfig.md)创建的通信域不支持缩容。
+- 子通信域暂不支持静态扩缩容。创建子通信域的接口请参见[HcclCreateSubCommConfig](HcclCreateSubCommConfig.md)。
 - 缩容前必须同步所有相关Stream，确保`comm`上没有在途集合通信、点对点通信或资源操作。
 - 所有存活rank必须调用本接口，并传入相同的`excludeRanksList`、`excludeRanksCount`和`config`。
 - 所有参与者必须在同一轮缩容中完成调用。任一存活rank未调用或参数不一致，都会导致各rank的通信域成员视图不一致。
