@@ -126,6 +126,7 @@ HcclResult HcclCommSymWinRegister(HcclComm comm, void *addr, uint64_t size, Hccl
 <!-- end id12 -->
 - 使用对称内存功能时，算子的输入、输出内存必须调用此接口注册为对称内存。
 - 调用该接口注册的内存需要使用[HcclCommSymWinDeregister](HcclCommSymWinDeregister.md)接口解注册。
+- 当前不支持将已解注册的同一块用户内存再次注册为对称内存窗口。例如，用户申请内存buffer，注册窗口win1并完成通信后，将该buffer对应的所有窗口解注册；即使尚未释放buffer，也不支持再使用它注册窗口win2。若需使用同一buffer进行多次通信，请保持窗口注册状态，在全部通信完成后再解注册窗口并释放buffer。
 - 本接口不支持多线程并发调用。调用方须保证不同线程对本接口的调用串行执行。
 - comm必须为有效的通信域句柄（由通信域创建接口获得，调用期间保持有效）。禁止传入空指针、野指针或已销毁的句柄。
 

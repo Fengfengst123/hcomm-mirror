@@ -140,6 +140,137 @@ namespace {
 
     class TestUbMemSymmetricMemoryWithMock : public testing::Test {
     protected:
+        // 隔离网络初始化，保留真实Retain、PA记录管理和回滚路径。
+        void MockRegistration(UbMemSymmetricMemory& memory, bool exhaustVa = false)
+        {
+            MockSymmetricVaInit(vaInitData_);
+            ASSERT_EQ(memory.InitSymmetricVa(), HCCL_SUCCESS);
+            if (exhaustVa) {
+                baseVaSize_ = memory.stride_ + TEST_GRANULARITY;
+            }
+            MOCKER_CPP(&UbMemSymmetricMemory::EnsureInit).stubs().will(returnValue(HCCL_SUCCESS));
+            MOCKER_CPP(aclrtMemGetAddressRange)
+                .expects(once())
+                .with(
+                    mockcpp::any(), outBoundP(&baseUserVa_, sizeof(baseUserVa_)),
+                    outBoundP(&baseVaSize_, sizeof(baseVaSize_)))
+                .will(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(aclrtMemRetainAllocationHandle)
+                .expects(once())
+                .with(baseUserVa_, outBoundP(&localHandle_, sizeof(localHandle_)))
+                .will(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(aclrtReleaseMemAddress).expects(once()).will(returnValue(ACL_SUCCESS));
+        }
+
+        void CheckPaMappingReuseRejected(bool releasing, uint32_t refCount)
+        {
+            CollComm owner(nullptr, 0U, "ut_reuse_guard", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+            UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+            MockRegistration(memory);
+            auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+            paMapping->baseUserVa = baseUserVa_;
+            paMapping->baseVaSize = baseVaSize_;
+            paMapping->paHandle = localHandle_;
+            paMapping->refCount = refCount;
+            paMapping->releasing = releasing;
+            paMapping->peerMappings = {{baseUserVa_, localHandle_, false, false}};
+            memory.paMappingMap_.emplace(localHandle_, paMapping);
+            // 不设置cleanupFailedWindow_，确保实际经过Retain后命中PA映射复用保护分支。
+            EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+            MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(&UbMemSymmetricMemory::RegisterInternal).expects(never());
+            MOCKER_CPP(&UbMemSymmetricMemory::PublishWindow).expects(never());
+            MOCKER_CPP(&UbMemSymmetricMemory::AddWindowRecord).expects(never());
+            MOCKER_CPP(aclrtUnmapMem).expects(never());
+            EXPECT_EQ(
+                memory.RegisterWindow(
+                    baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                    reinterpret_cast<HcclComm>(&owner)),
+                HCCL_E_UNAVAIL);
+            EXPECT_EQ(paMapping->refCount, refCount);
+            EXPECT_EQ(paMapping->releasing, releasing);
+            EXPECT_EQ(paMapping->paHandle, localHandle_);
+            ASSERT_EQ(memory.paMappingMap_.size(), 1U);
+            EXPECT_EQ(memory.paMappingMap_.begin()->second, paMapping);
+            ASSERT_EQ(paMapping->peerMappings.size(), 1U);
+            EXPECT_EQ(paMapping->peerMappings[0].address, baseUserVa_);
+            EXPECT_EQ(paMapping->peerMappings[0].handle, localHandle_);
+            EXPECT_FALSE(paMapping->peerMappings[0].mapped);
+            EXPECT_FALSE(paMapping->peerMappings[0].ownsHandle);
+            EXPECT_TRUE(memory.windowsByAddress_.empty());
+            EXPECT_TRUE(memory.windowsByHandle_.empty());
+            EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+            // 原PA记录是注入的保护状态，未实际Retain/Map；移除它，避免析构清理虚构资源。
+            memory.paMappingMap_.clear();
+        }
+
+        void CheckFinalizeContinuesAfterRollbackCleanupFailure(bool hasPaMapping)
+        {
+            CollComm owner(nullptr, 0U, "ut_finalize_continue", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+            UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+            MockSymmetricVaInit(vaInitData_);
+            ASSERT_EQ(memory.InitSymmetricVa(), HCCL_SUCCESS);
+            memory.cleanupFailedWindow_ = std::make_unique<UbMemSymmetricMemory::WindowRecord>();
+            memory.cleanupFailedWindow_->paHandle = localHandle_;
+            if (hasPaMapping) {
+                auto failedMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+                failedMapping->paHandle = localHandle_;
+                failedMapping->refCount = 1U;
+                memory.cleanupFailedWindow_->paMapInfo = failedMapping;
+                memory.paMappingMap_.emplace(localHandle_, failedMapping);
+            }
+
+            // 独立正常窗口必须继续清理，不能被另一份回滚记录的Free失败阻塞。
+            auto healthyHandle = reinterpret_cast<aclrtDrvMemHandle>(TEST_WINDOW_BASE + 2U * TEST_GRANULARITY);
+            auto healthyMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+            healthyMapping->paHandle = healthyHandle;
+            healthyMapping->refCount = 1U;
+            healthyMapping->peerMappings = {{memory.heapBase_, healthyHandle, true, false}};
+            memory.paMappingMap_.emplace(healthyHandle, healthyMapping);
+            memory.activeMappingCount_ = 1U;
+            auto window = std::make_unique<UbMemSymmetricMemory::WindowRecord>();
+            window->userVa = baseUserVa_;
+            window->devWin = reinterpret_cast<void*>(TEST_DEVICE_WINDOW);
+            window->paHandle = healthyHandle;
+            window->paMapInfo = healthyMapping;
+            memory.windowsByHandle_.emplace(window->devWin, window.get());
+            memory.windowsByAddress_.emplace(TEST_WINDOW_BASE, std::move(window));
+
+            MOCKER_CPP(aclrtFreePhysical)
+                .expects(exactly(2))
+                .with(localHandle_)
+                .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+                .then(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(aclrtFreePhysical).expects(once()).with(healthyHandle).will(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(aclrtUnmapMem).expects(once()).with(memory.heapBase_).will(returnValue(ACL_SUCCESS));
+            MOCKER_CPP(aclrtReleaseMemAddress).expects(once()).will(returnValue(ACL_SUCCESS));
+
+            memory.Finalize();
+            EXPECT_FALSE(memory.finalized_);
+            ASSERT_NE(memory.cleanupFailedWindow_, nullptr);
+            EXPECT_EQ(memory.cleanupFailedWindow_->paHandle, localHandle_);
+            EXPECT_TRUE(memory.windowsByAddress_.empty());
+            EXPECT_TRUE(memory.windowsByHandle_.empty());
+            EXPECT_EQ(healthyMapping->refCount, 0U);
+            EXPECT_TRUE(healthyMapping->peerMappings.empty());
+            EXPECT_EQ(memory.activeMappingCount_, 0U);
+            EXPECT_EQ(memory.paMappingMap_.size(), hasPaMapping ? 1U : 0U);
+            EXPECT_EQ(memory.heapBase_, vaInitData_.heapBase);
+
+            // 即使失败记录尚未加入PA表，也必须等待其引用归还后才完成Finalize。
+            memory.Finalize();
+            EXPECT_TRUE(memory.finalized_);
+            EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+            EXPECT_TRUE(memory.paMappingMap_.empty());
+            EXPECT_EQ(memory.heapBase_, nullptr);
+            memory.Finalize();
+        }
+
+        SymmetricVaInitMockData vaInitData_;
+        void* baseUserVa_{reinterpret_cast<void*>(TEST_WINDOW_BASE)};
+        size_t baseVaSize_{TEST_GRANULARITY};
+        aclrtDrvMemHandle localHandle_{reinterpret_cast<aclrtDrvMemHandle>(TEST_WINDOW_BASE + TEST_GRANULARITY)};
+
         void TearDown() override
         {
             GlobalMockObject::verify();
@@ -383,16 +514,14 @@ namespace {
             .will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtMemSetPidToShareableHandleV2).expects(once()).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtMapMem).expects(once()).will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtReleaseMemAddress).expects(once()).will(returnValue(ACL_SUCCESS));
 
         HcclCommSymWindow window = reinterpret_cast<void*>(TEST_DEVICE_WINDOW);
         HcclComm comm = reinterpret_cast<HcclComm>(TEST_WINDOW_BASE + 3U * TEST_STRIDE);
         EXPECT_EQ(memory.RegisterWindow(baseUserVa, baseVaSize, window, comm), HCCL_E_RUNTIME);
         EXPECT_TRUE(memory.windowsByHandle_.empty());
-        ASSERT_EQ(memory.paMappingMap_.size(), 1U);
-        EXPECT_EQ(memory.paMappingMap_.begin()->second->refCount, 0U);
-        EXPECT_TRUE(memory.paMappingMap_.begin()->second->peerMappings.empty());
-        EXPECT_FALSE(memory.paMappingMap_.begin()->second->vaOffsetReserved);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
         EXPECT_EQ(g_recvFrameIndex, g_recvFrames.size());
         memory.agent_->leftSocket_ = nullptr;
         memory.agent_->rightSocket_ = nullptr;
@@ -465,6 +594,7 @@ namespace {
             .will(returnValue(static_cast<HcommResult>(HCOMM_SUCCESS)));
         MOCKER_CPP(aclrtUnmapMem).expects(exactly(2)).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtFreePhysical).expects(once()).with(remoteHandle).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtReleaseMemAddress).expects(once()).will(returnValue(ACL_SUCCESS));
 
         HcclCommSymWindow window = reinterpret_cast<void*>(TEST_DEVICE_WINDOW);
@@ -499,6 +629,8 @@ namespace {
         EXPECT_EQ(GetHcommWindowComm(window, ownerComm), HCCL_E_NOT_FOUND);
     }
 
+    // 底层Export和授权接口模拟为成功，验证窗口映射记录的释放与重建。
+    // 当前A3、A5均不支持同一buffer的全部窗口注销后再次注册。
     TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterOverlapAndReregister_When_SameAllocation_Expect_ReusePaMapping)
     {
         CollComm owner(nullptr, 0U, "ut_overlap", ManagerCallbacks{}, CollCommInitMode::simpleMode);
@@ -551,12 +683,12 @@ namespace {
             .expects(exactly(4))
             .with(baseUserVa, outBoundP(&localHandle, sizeof(localHandle)))
             .will(returnValue(ACL_SUCCESS));
-        MOCKER_CPP(aclrtMemExportToShareableHandleV2).expects(once()).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtMemExportToShareableHandleV2).expects(exactly(2)).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtDeviceGetBareTgid)
             .stubs()
             .with(outBoundP(&localPid, sizeof(localPid)))
             .will(returnValue(ACL_SUCCESS));
-        MOCKER_CPP(aclrtMemSetPidToShareableHandleV2).expects(once()).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtMemSetPidToShareableHandleV2).expects(exactly(2)).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtMemImportFromShareableHandleV2)
             .expects(exactly(2))
             .with(mockcpp::any(), ACL_MEM_SHARE_HANDLE_TYPE_FABRIC, 0U, outBoundP(&remoteHandle, sizeof(remoteHandle)))
@@ -565,6 +697,7 @@ namespace {
         MOCKER(HcommTeamBindUbSymmetricWindow).expects(exactly(4)).will(invoke(StubBindUbSymmetricWindow));
         MOCKER_CPP(aclrtUnmapMem).expects(exactly(4)).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtFreePhysical).expects(exactly(2)).with(remoteHandle).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical).expects(exactly(4)).with(localHandle).will(returnValue(ACL_SUCCESS));
         MOCKER_CPP(aclrtReleaseMemAddress).expects(once()).will(returnValue(ACL_SUCCESS));
 
         HcclComm comm = reinterpret_cast<HcclComm>(TEST_WINDOW_BASE + 3U * TEST_STRIDE);
@@ -608,12 +741,7 @@ namespace {
         EXPECT_EQ(memory.paMappingMap_.begin()->second->refCount, 1U);
         EXPECT_EQ(memory.activeMappingCount_, ranks.size());
         EXPECT_EQ(memory.DeregisterWindow(firstWindow), HCCL_SUCCESS);
-        ASSERT_EQ(memory.paMappingMap_.size(), 1U);
-        EXPECT_EQ(memory.paMappingMap_.begin()->second->refCount, 0U);
-        EXPECT_TRUE(memory.paMappingMap_.begin()->second->peerMappings.empty());
-        EXPECT_TRUE(memory.paMappingMap_.begin()->second->shareableHandleReady);
-        EXPECT_TRUE(memory.paMappingMap_.begin()->second->memberAccessGranted);
-        EXPECT_FALSE(memory.paMappingMap_.begin()->second->vaOffsetReserved);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
         EXPECT_EQ(memory.activeMappingCount_, 0U);
 
         ASSERT_EQ(memory.RegisterWindow(baseUserVa, baseVaSize, reregisteredWindow, comm), HCCL_SUCCESS);
@@ -622,7 +750,7 @@ namespace {
         EXPECT_TRUE(memory.paMappingMap_.begin()->second->vaOffsetReserved);
         EXPECT_EQ(memory.activeMappingCount_, ranks.size());
         EXPECT_EQ(memory.DeregisterWindow(reregisteredWindow), HCCL_SUCCESS);
-        EXPECT_EQ(memory.paMappingMap_.begin()->second->refCount, 0U);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
         EXPECT_EQ(memory.activeMappingCount_, 0U);
         EraseHcommWindowOwner(firstWindow);
         EraseHcommWindowOwner(overlapWindow);
@@ -631,6 +759,263 @@ namespace {
         EXPECT_EQ(g_recvFrameIndex, g_recvFrames.size());
         memory.agent_->leftSocket_ = nullptr;
         memory.agent_->rightSocket_ = nullptr;
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_ExportFails_Expect_RetainReleased)
+    {
+        CollComm owner(nullptr, 0U, "ut_export_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory);
+        MOCKER_CPP(aclrtMemExportToShareableHandleV2).expects(once()).will(returnValue(ACL_ERROR_RT_PARAM_INVALID));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(
+            memory.RegisterWindow(
+                baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                reinterpret_cast<HcclComm>(&owner)),
+            HCCL_E_RUNTIME);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+        EXPECT_TRUE(memory.windowsByHandle_.empty());
+        EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_VaReserveFails_Expect_RetainReleased)
+    {
+        CollComm owner(nullptr, 0U, "ut_reserve_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory, true);
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(
+            memory.RegisterWindow(
+                baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                reinterpret_cast<HcclComm>(&owner)),
+            HCCL_E_MEMORY);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+        EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_PublishFails_Expect_RetainReleased)
+    {
+        CollComm owner(nullptr, 0U, "ut_publish_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory);
+        MOCKER_CPP(&UbMemSymmetricMemory::RegisterInternal).expects(once()).will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemory::PublishWindow).expects(once()).will(returnValue(HCCL_E_MEMORY));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(
+            memory.RegisterWindow(
+                baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                reinterpret_cast<HcclComm>(&owner)),
+            HCCL_E_MEMORY);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+        EXPECT_TRUE(memory.windowsByHandle_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_RollbackFreeFails_Expect_FinalizeRetries)
+    {
+        CollComm owner(nullptr, 0U, "ut_rollback_retry", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory);
+        MOCKER_CPP(&UbMemSymmetricMemory::RegisterInternal).expects(once()).will(returnValue(HCCL_E_PARA));
+        MOCKER_CPP(aclrtFreePhysical)
+            .expects(exactly(2))
+            .with(localHandle_)
+            .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+            .then(returnValue(ACL_SUCCESS));
+        auto window = reinterpret_cast<void*>(TEST_DEVICE_WINDOW);
+        auto comm = reinterpret_cast<HcclComm>(&owner);
+        EXPECT_EQ(memory.RegisterWindow(baseUserVa_, baseVaSize_, window, comm), HCCL_E_PARA);
+        ASSERT_NE(memory.cleanupFailedWindow_, nullptr);
+        EXPECT_EQ(memory.cleanupFailedWindow_->paHandle, localHandle_);
+        EXPECT_TRUE(memory.cleanupFailedWindow_->paMapInfo->releasing);
+        EXPECT_FALSE(memory.cleanupFailedWindow_->paMapInfo->vaOffsetReserved);
+        // 未完成回滚时禁止取得新的Retain引用，也不能继续复用部分释放的映射。
+        EXPECT_EQ(memory.RegisterWindow(baseUserVa_, baseVaSize_, window, comm), HCCL_E_UNAVAIL);
+        memory.Finalize();
+        EXPECT_TRUE(memory.finalized_);
+        EXPECT_EQ(memory.cleanupFailedWindow_, nullptr);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+        memory.Finalize();
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_ReleasePaMapping_When_SharedFreeFails_Expect_ReferenceUnchanged)
+    {
+        auto memory = MakeSymmetricMemory();
+        auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+        paMapping->paHandle = localHandle_;
+        paMapping->refCount = 2U;
+        memory->paMappingMap_.emplace(localHandle_, paMapping);
+        UbMemSymmetricMemory::WindowRecord first;
+        first.paHandle = localHandle_;
+        first.paMapInfo = paMapping;
+        UbMemSymmetricMemory::WindowRecord second = first;
+        MOCKER_CPP(aclrtFreePhysical)
+            .expects(exactly(3))
+            .with(localHandle_)
+            .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+            .then(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(memory->ReleasePaMapping(first), HCCL_E_RUNTIME);
+        EXPECT_EQ(paMapping->refCount, 2U);
+        EXPECT_EQ(first.paHandle, localHandle_);
+        EXPECT_EQ(memory->ReleasePaMapping(first), HCCL_SUCCESS);
+        EXPECT_EQ(paMapping->refCount, 1U);
+        EXPECT_EQ(first.paHandle, nullptr);
+        EXPECT_EQ(memory->ReleasePaMapping(first), HCCL_SUCCESS);
+        EXPECT_EQ(memory->ReleasePaMapping(second), HCCL_SUCCESS);
+        EXPECT_TRUE(memory->paMappingMap_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_ReleasePaMapping_When_RemoteFreeFails_Expect_NoDoubleRelease)
+    {
+        auto memory = MakeSymmetricMemory();
+        auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+        paMapping->paHandle = localHandle_;
+        paMapping->refCount = 1U;
+        aclrtDrvMemHandle remoteHandle = reinterpret_cast<aclrtDrvMemHandle>(TEST_WINDOW_BASE + 2U * TEST_GRANULARITY);
+        paMapping->peerMappings
+            = {{baseUserVa_, localHandle_, true, false},
+               {reinterpret_cast<void*>(TEST_WINDOW_BASE + TEST_STRIDE), remoteHandle, true, true}};
+        memory->activeMappingCount_ = 2U;
+        memory->paMappingMap_.emplace(localHandle_, paMapping);
+        UbMemSymmetricMemory::WindowRecord record;
+        record.paHandle = localHandle_;
+        record.paMapInfo = paMapping;
+        MOCKER_CPP(aclrtUnmapMem).expects(exactly(2)).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical)
+            .expects(exactly(2))
+            .with(remoteHandle)
+            .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+            .then(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(memory->ReleasePaMapping(record), HCCL_E_RUNTIME);
+        EXPECT_EQ(memory->activeMappingCount_, 0U);
+        EXPECT_EQ(record.paHandle, localHandle_);
+        EXPECT_TRUE(paMapping->releasing);
+        EXPECT_EQ(memory->ReleasePaMapping(record), HCCL_SUCCESS);
+        EXPECT_EQ(memory->ReleasePaMapping(record), HCCL_SUCCESS);
+        EXPECT_TRUE(memory->paMappingMap_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_AddRecordFails_Expect_RetainReleased)
+    {
+        CollComm owner(nullptr, 0U, "ut_record_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory);
+        MOCKER_CPP(&UbMemSymmetricMemory::RegisterInternal).expects(once()).will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemory::PublishWindow).expects(once()).will(returnValue(HCCL_SUCCESS));
+        MOCKER_CPP(&UbMemSymmetricMemory::AddWindowRecord).expects(once()).will(returnValue(HCCL_E_MEMORY));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(
+            memory.RegisterWindow(
+                baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                reinterpret_cast<HcclComm>(&owner)),
+            HCCL_E_MEMORY);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+        EXPECT_TRUE(memory.windowsByHandle_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_PaMappingReleasing_Expect_ReuseRejected)
+    {
+        CheckPaMappingReuseRejected(true, 1U);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_PaRefCountZero_Expect_ReuseRejected)
+    {
+        CheckPaMappingReuseRejected(false, 0U);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_PaRefCountExhausted_Expect_ReuseRejected)
+    {
+        CheckPaMappingReuseRejected(false, std::numeric_limits<uint32_t>::max());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_RegisterWindow_When_PaRangeDiffers_Expect_OnlyNewRetainReleased)
+    {
+        CollComm owner(nullptr, 0U, "ut_range_fail", ManagerCallbacks{}, CollCommInitMode::simpleMode);
+        UbMemSymmetricMemory memory(&owner, nullptr, 0U, {0U, 2U});
+        MockRegistration(memory);
+        auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+        paMapping->paHandle = localHandle_;
+        paMapping->baseUserVa = baseUserVa_;
+        paMapping->baseVaSize = baseVaSize_ * 2U;
+        paMapping->refCount = 1U;
+        memory.paMappingMap_.emplace(localHandle_, paMapping);
+        MOCKER_CPP(aclrtFreePhysical).expects(exactly(2)).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(
+            memory.RegisterWindow(
+                baseUserVa_, baseVaSize_, reinterpret_cast<void*>(TEST_DEVICE_WINDOW),
+                reinterpret_cast<HcclComm>(&owner)),
+            HCCL_E_INTERNAL);
+        EXPECT_EQ(paMapping->refCount, 1U);
+        EXPECT_EQ(memory.paMappingMap_.size(), 1U);
+        UbMemSymmetricMemory::WindowRecord original;
+        original.paHandle = localHandle_;
+        original.paMapInfo = paMapping;
+        EXPECT_EQ(memory.ReleasePaMapping(original), HCCL_SUCCESS);
+        EXPECT_TRUE(memory.paMappingMap_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_ReleasePaMapping_When_UnmapFails_Expect_RetainKeptUntilUnmapped)
+    {
+        auto memory = MakeSymmetricMemory();
+        auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+        paMapping->paHandle = localHandle_;
+        paMapping->refCount = 1U;
+        paMapping->peerMappings = {{baseUserVa_, localHandle_, true, false}};
+        memory->activeMappingCount_ = 1U;
+        memory->paMappingMap_.emplace(localHandle_, paMapping);
+        UbMemSymmetricMemory::WindowRecord record;
+        record.paHandle = localHandle_;
+        record.paMapInfo = paMapping;
+        MOCKER_CPP(aclrtUnmapMem)
+            .expects(exactly(2))
+            .will(returnValue(ACL_ERROR_RT_PARAM_INVALID))
+            .then(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical).expects(once()).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        EXPECT_EQ(memory->ReleasePaMapping(record), HCCL_E_RUNTIME);
+        EXPECT_EQ(memory->activeMappingCount_, 1U);
+        EXPECT_EQ(record.paHandle, localHandle_);
+        EXPECT_EQ(memory->ReleasePaMapping(record), HCCL_SUCCESS);
+        EXPECT_EQ(memory->activeMappingCount_, 0U);
+        EXPECT_TRUE(memory->paMappingMap_.empty());
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_Finalize_When_RollbackCleanupFails_Expect_OtherWindowsReleased)
+    {
+        CheckFinalizeContinuesAfterRollbackCleanupFailure(true);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_Finalize_When_UntrackedRetainCleanupFails_Expect_RemainUnfinalized)
+    {
+        CheckFinalizeContinuesAfterRollbackCleanupFailure(false);
+    }
+
+    TEST_F(TestUbMemSymmetricMemoryWithMock, Ut_Finalize_When_SharedWindowsRemain_Expect_AllRetainsReleased)
+    {
+        auto memory = MakeSymmetricMemory();
+        auto paMapping = std::make_shared<UbMemSymmetricMemory::PaMappingInfo>();
+        paMapping->paHandle = localHandle_;
+        paMapping->refCount = 3U;
+        paMapping->peerMappings = {{baseUserVa_, localHandle_, true, false}};
+        memory->activeMappingCount_ = 1U;
+        memory->paMappingMap_.emplace(localHandle_, paMapping);
+        for (uint32_t i = 0; i < paMapping->refCount; ++i) {
+            auto record = std::make_unique<UbMemSymmetricMemory::WindowRecord>();
+            record->userVa = baseUserVa_;
+            record->devWin = reinterpret_cast<void*>(TEST_DEVICE_WINDOW + i * TEST_GRANULARITY);
+            record->paHandle = localHandle_;
+            record->paMapInfo = paMapping;
+            memory->windowsByHandle_.emplace(record->devWin, record.get());
+            memory->windowsByAddress_.emplace(TEST_WINDOW_BASE, std::move(record));
+        }
+        MOCKER_CPP(aclrtUnmapMem).expects(once()).will(returnValue(ACL_SUCCESS));
+        MOCKER_CPP(aclrtFreePhysical).expects(exactly(3)).with(localHandle_).will(returnValue(ACL_SUCCESS));
+        memory->Finalize();
+        EXPECT_TRUE(memory->finalized_);
+        EXPECT_TRUE(memory->windowsByAddress_.empty());
+        EXPECT_TRUE(memory->windowsByHandle_.empty());
+        EXPECT_TRUE(memory->paMappingMap_.empty());
+        EXPECT_EQ(memory->activeMappingCount_, 0U);
+        memory->Finalize();
     }
 
 } // namespace

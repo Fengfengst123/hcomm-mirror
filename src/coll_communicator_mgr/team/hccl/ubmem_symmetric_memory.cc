@@ -542,7 +542,7 @@ HcclResult UbMemSymmetricMemory::ReleasePeerMapping(PeerMappingInfo& peer)
 
 HcclResult UbMemSymmetricMemory::ReleaseMemberMappings(PaMappingInfo& mapping)
 {
-    // 解除各LSA成员的VA映射并释放导入的远端物理Handle；本地物理内存由申请者释放。
+    // 解除各LSA成员映射并归还远端Import引用；本地Retain引用由Window单独归还。
     HcclResult firstError = HCCL_SUCCESS;
     for (PeerMappingInfo& peer : mapping.peerMappings) {
         HcclResult ret = ReleasePeerMapping(peer);
@@ -562,8 +562,7 @@ HcclResult UbMemSymmetricMemory::ReleaseMemberMappings(PaMappingInfo& mapping)
 
 HcclResult UbMemSymmetricMemory::RegisterInternal(PaMappingInfo& paMapping)
 {
-    // 与A3不同，A5 Fabric Handle完成Export后不能再次Export；
-    // 同一内存重新注册时复用首次Export及授权信息。
+    // 同一物理内存块的多个已注册窗口共享Fabric导出和授权信息。
     if (!paMapping.shareableHandleReady) {
         CHK_RET(ExportLocalMapping(paMapping));
         paMapping.shareableHandleReady = true;
@@ -596,7 +595,7 @@ HcclResult UbMemSymmetricMemory::RegisterInternal(PaMappingInfo& paMapping)
             HCCL_E_PARA);
     }
 
-    // 重叠Window直接共享已有映射；全部注销后peerMappings为空，再注册时需重建映射。
+    // 重叠Window直接共享已有映射；完整注销后再注册会创建新的PA记录和成员映射。
     if (!paMapping.peerMappings.empty()) {
         return HCCL_SUCCESS;
     }
@@ -671,36 +670,63 @@ HcclResult UbMemSymmetricMemory::AddWindowRecord(std::unique_ptr<WindowRecord>& 
     return HCCL_SUCCESS;
 }
 
+// 归还当前窗口通过Retain取得的一份本地物理句柄引用，成功后置空。
+HcclResult UbMemSymmetricMemory::ReleaseRetainedPhysicalHandle(WindowRecord& record)
+{
+    if (record.paHandle != nullptr) {
+        aclError ret = aclrtFreePhysical(record.paHandle);
+        CHK_PRT_RET(
+            ret != ACL_SUCCESS,
+            HCCL_ERROR("[%s] free retained physical handle[%p] failed, ret[%d]", __func__, record.paHandle, ret),
+            HCCL_E_RUNTIME);
+        record.paHandle = nullptr;
+    }
+    return HCCL_SUCCESS;
+}
+
 HcclResult UbMemSymmetricMemory::ReleasePaMapping(WindowRecord& record)
 {
+    // Retain成功后，若创建PA映射记录失败或已有映射的复用检查未通过，
+    // 当前窗口尚未关联PA映射记录，此时仅需归还本次Retain引用。
     if (record.paMapInfo == nullptr) {
-        return HCCL_SUCCESS;
+        return ReleaseRetainedPhysicalHandle(record);
     }
     std::shared_ptr<PaMappingInfo> paMapping = record.paMapInfo;
     CHK_PRT_RET(paMapping->refCount == 0, HCCL_ERROR("[%s] invalid PA mapping reference", __func__), HCCL_E_INTERNAL);
     if (paMapping->refCount > 1U) {
-        // 仍有Window复用当前PA映射时仅减少引用。
+        // 非最后一个Window归还一份本地引用，保留其他Window使用的成员映射。
+        CHK_RET(ReleaseRetainedPhysicalHandle(record));
         --paMapping->refCount;
     } else {
-        HcclResult ret = ReleaseMemberMappings(*paMapping);
-        CHK_PRT_RET(
-            ret != HCCL_SUCCESS, HCCL_ERROR("[%s] release member mappings failed, ret[%d]", __func__, ret), ret);
+        paMapping->releasing = true;
+        CHK_RET(ReleaseMemberMappings(*paMapping));
         paMapping->memberMems.clear();
-        ret = vaAllocator_->Release(paMapping->heapBaseOffset, paMapping->baseVaSize);
-        CHK_PRT_RET(ret != HCCL_SUCCESS, HCCL_ERROR("[%s] release VA offset failed, ret[%d]", __func__, ret), ret);
-        paMapping->vaOffsetReserved = false;
-        // 与A3不同，A5不能在释放后重新Export同一Fabric Handle；
-        // 最后一个Window注销后仍保留Fabric信息，供同一内存重新注册。
+        // 先完成可能失败的映射/VA清理，再归还最后一份Retain；重试时跳过已释放资源。
+        if (paMapping->vaOffsetReserved) {
+            CHK_RET(vaAllocator_->Release(paMapping->heapBaseOffset, paMapping->baseVaSize));
+            paMapping->vaOffsetReserved = false;
+        }
+        CHK_RET(ReleaseRetainedPhysicalHandle(record));
         paMapping->refCount = 0;
+        auto iter = paMappingMap_.find(paMapping->paHandle);
+        if (iter != paMappingMap_.end() && iter->second == paMapping) {
+            paMappingMap_.erase(iter);
+        }
     }
     record.paMapInfo.reset();
     return HCCL_SUCCESS;
 }
 
-HcclResult UbMemSymmetricMemory::CleanupWindow(WindowRecord& record)
+// 清理窗口资源，清理失败时保留记录供Finalize重试。
+HcclResult UbMemSymmetricMemory::CleanupWindow(std::unique_ptr<WindowRecord>& record)
 {
-    // HcommWindow由CollComm统一创建和销毁，此处只释放UB Memory的LSA对称VA映射。
-    return ReleasePaMapping(record);
+    HcclResult ret = ReleasePaMapping(*record);
+    if (ret != HCCL_SUCCESS) {
+        HCCL_ERROR("[%s] cleanup window failed, ret[%d]", __func__, ret);
+        // 保留清理失败的资源供Finalize重试，不覆盖原始注册错误。
+        cleanupFailedWindow_ = std::move(record);
+    }
+    return ret;
 }
 
 HcclResult UbMemSymmetricMemory::RegisterWindow(void* ptr, size_t size, HcclCommSymWindow winHandle, HcclComm comm)
@@ -711,17 +737,18 @@ HcclResult UbMemSymmetricMemory::RegisterWindow(void* ptr, size_t size, HcclComm
     CHK_PRT_RET(finalized_, HCCL_ERROR("[%s] symmetric memory manager is finalized", __func__), HCCL_E_UNAVAIL);
     CHK_RET(EnsureInit());
 
+    CHK_PRT_RET(
+        cleanupFailedWindow_ != nullptr, HCCL_ERROR("[%s] failed registration requires finalization", __func__),
+        HCCL_E_UNAVAIL);
+    // 先创建Window记录，再Retain，保证每份成功取得的引用都有所有者。
+    std::unique_ptr<WindowRecord> window;
+    EXCEPTION_CATCH(window = std::make_unique<WindowRecord>(), return HCCL_E_MEMORY);
     void* baseUserVa = nullptr;
     size_t baseVaSize = 0;
-    aclrtDrvMemHandle paHandle = nullptr;
     size_t offsetInBaseVa = 0;
-    CHK_RET(GetMemoryInfo(ptr, size, baseUserVa, baseVaSize, paHandle, offsetInBaseVa));
-    std::unique_ptr<WindowRecord> window;
+    CHK_RET(GetMemoryInfo(ptr, size, baseUserVa, baseVaSize, window->paHandle, offsetInBaseVa));
+    aclrtDrvMemHandle paHandle = window->paHandle;
     HcclResult ret = HCCL_SUCCESS;
-    EXCEPTION_CATCH(window = std::make_unique<WindowRecord>(), ret = HCCL_E_MEMORY);
-    if (ret != HCCL_SUCCESS) {
-        return ret;
-    }
 
     std::shared_ptr<PaMappingInfo> paMapping;
     auto mappingIter = paMappingMap_.find(paHandle);
@@ -729,50 +756,39 @@ HcclResult UbMemSymmetricMemory::RegisterWindow(void* ptr, size_t size, HcclComm
         paMapping = mappingIter->second;
         if (paMapping == nullptr || paMapping->baseUserVa != baseUserVa || paMapping->baseVaSize != baseVaSize) {
             HCCL_ERROR("[%s] PA handle is associated with a different base memory range", __func__);
+            (void)CleanupWindow(window);
             return HCCL_E_INTERNAL;
         }
-        if (paMapping->refCount == 0 && !paMapping->vaOffsetReserved) {
-            size_t heapBaseOffset = 0;
-            ret = vaAllocator_->Reserve(baseVaSize, granularity_, heapBaseOffset);
-            if (ret != HCCL_SUCCESS) {
-                HCCL_ERROR(
-                    "[%s] reserve VA space for cached PA mapping failed, size[%zu], alignment[%zu], stride[%zu]",
-                    __func__, baseVaSize, granularity_, stride_);
-                return ret;
-            }
-            paMapping->heapBaseOffset = heapBaseOffset;
-            paMapping->vaOffsetReserved = true;
+        if (paMapping->releasing || paMapping->refCount == 0
+            || paMapping->refCount == std::numeric_limits<uint32_t>::max()) {
+            HCCL_ERROR("[%s] PA mapping is releasing or reference count is invalid", __func__);
+            (void)CleanupWindow(window);
+            return HCCL_E_UNAVAIL;
         }
-        CHK_PRT_RET(
-            paMapping->refCount == std::numeric_limits<uint32_t>::max(),
-            HCCL_ERROR("[%s] PA mapping reference is exhausted", __func__), HCCL_E_UNAVAIL);
         ++paMapping->refCount;
+        window->paMapInfo = paMapping;
         HCCL_INFO("[%s] reuse PA handle[%p], refCount[%u]", __func__, paMapping->paHandle, paMapping->refCount);
     } else {
-        size_t heapBaseOffset = 0;
-        ret = vaAllocator_->Reserve(baseVaSize, granularity_, heapBaseOffset);
-        if (ret != HCCL_SUCCESS) {
-            HCCL_ERROR(
-                "[%s] reserve VA space failed, size[%zu], alignment[%zu], stride[%zu]", __func__, baseVaSize,
-                granularity_, stride_);
-            return ret;
-        }
         EXCEPTION_CATCH(paMapping = std::make_shared<PaMappingInfo>(), ret = HCCL_E_MEMORY);
         if (ret != HCCL_SUCCESS) {
-            (void)vaAllocator_->Release(heapBaseOffset, baseVaSize);
+            (void)CleanupWindow(window);
             return ret;
         }
         paMapping->baseUserVa = baseUserVa;
         paMapping->baseVaSize = baseVaSize;
         paMapping->paHandle = paHandle;
-        paMapping->heapBaseOffset = heapBaseOffset;
-        paMapping->vaOffsetReserved = true;
         paMapping->refCount = 1U;
+        window->paMapInfo = paMapping;
+        ret = vaAllocator_->Reserve(baseVaSize, granularity_, paMapping->heapBaseOffset);
+        if (ret != HCCL_SUCCESS) {
+            (void)CleanupWindow(window);
+            return ret;
+        }
+        paMapping->vaOffsetReserved = true;
         bool inserted = false;
         EXCEPTION_CATCH(inserted = paMappingMap_.emplace(paMapping->paHandle, paMapping).second, ret = HCCL_E_MEMORY);
         if (ret != HCCL_SUCCESS || !inserted) {
-            (void)vaAllocator_->Release(heapBaseOffset, paMapping->baseVaSize);
-            (void)ReleaseMemberMappings(*paMapping);
+            (void)CleanupWindow(window);
             return ret != HCCL_SUCCESS ? ret : HCCL_E_INTERNAL;
         }
     }
@@ -781,23 +797,23 @@ HcclResult UbMemSymmetricMemory::RegisterWindow(void* ptr, size_t size, HcclComm
     window->userSize = size;
     window->offsetInBaseVa = offsetInBaseVa;
     window->devWin = winHandle;
-    window->paMapInfo = paMapping;
 
     ret = RegisterInternal(*paMapping);
     if (ret != HCCL_SUCCESS) {
         HCCL_ERROR("[%s] register UB Memory mapping failed, ret[%d]", __func__, ret);
-        (void)CleanupWindow(*window);
+        (void)CleanupWindow(window);
         return ret;
     }
     ret = PublishWindow(*window);
     if (ret != HCCL_SUCCESS) {
-        (void)CleanupWindow(*window);
+        (void)CleanupWindow(window);
         return ret;
     }
     ret = AddWindowRecord(window, comm);
     if (ret != HCCL_SUCCESS) {
         if (window != nullptr) {
-            (void)CleanupWindow(*window);
+            (void)CleanupWindow(window);
+            return ret;
         }
         return ret;
     }
@@ -831,7 +847,7 @@ HcclResult UbMemSymmetricMemory::DeregisterWindow(HcclCommSymWindow winHandle)
     WindowRecord* record = handleIter->second;
     CHK_PTR_NULL(record);
     uintptr_t userAddress = reinterpret_cast<uintptr_t>(record->userVa);
-    HcclResult ret = CleanupWindow(*record);
+    HcclResult ret = ReleasePaMapping(*record);
     if (ret != HCCL_SUCCESS) {
         return ret;
     }
@@ -846,9 +862,18 @@ void UbMemSymmetricMemory::Finalize()
     if (finalized_) {
         return;
     }
+    if (cleanupFailedWindow_ != nullptr) {
+        HcclResult ret = ReleasePaMapping(*cleanupFailedWindow_);
+        if (ret != HCCL_SUCCESS) {
+            HCCL_ERROR("[%s] cleanup failed registration failed, ret[%d]", __func__, ret);
+        } else {
+            cleanupFailedWindow_.reset();
+        }
+    }
+    // 回滚记录清理失败不阻止其他Window清理；保留失败记录，待后续Finalize重试。
     for (auto iter = windowsByAddress_.begin(); iter != windowsByAddress_.end();) {
         WindowRecord& record = *iter->second;
-        HcclResult ret = CleanupWindow(record);
+        HcclResult ret = ReleasePaMapping(record);
         if (ret != HCCL_SUCCESS) {
             HCCL_ERROR("[%s] cleanup window[%p] failed, ret[%d]", __func__, record.devWin, ret);
             ++iter;
@@ -858,21 +883,16 @@ void UbMemSymmetricMemory::Finalize()
         windowsByHandle_.erase(record.devWin);
         iter = windowsByAddress_.erase(iter);
     }
-    if (!windowsByAddress_.empty()) {
-        HCCL_ERROR("[%s] UB Memory still has windows[%zu]", __func__, windowsByAddress_.size());
+    if (cleanupFailedWindow_ != nullptr || !windowsByAddress_.empty()) {
+        HCCL_ERROR(
+            "[%s] UB Memory still has windows[%zu], cleanupFailedWindow[%p]", __func__, windowsByAddress_.size(),
+            static_cast<void*>(cleanupFailedWindow_.get()));
         return;
     }
-    // refCount归零后PA记录会保留以支持同一内存重新注册，通信域销毁时再统一清理。
-    for (const auto& entry : paMappingMap_) {
-        const std::shared_ptr<PaMappingInfo>& paMapping = entry.second;
-        if (paMapping == nullptr || paMapping->refCount != 0 || !paMapping->peerMappings.empty()
-            || paMapping->vaOffsetReserved) {
-            HCCL_ERROR("[%s] invalid cached PA mapping", __func__);
-            return;
-        }
+    if (!paMappingMap_.empty()) {
+        HCCL_ERROR("[%s] UB Memory still has PA mappings[%zu]", __func__, paMappingMap_.size());
+        return;
     }
-    // VA offset由FinalizeSymmetricVa销毁allocator时整体回收，无需逐条Release。
-    paMappingMap_.clear();
     windowsByHandle_.clear();
     if (agent_ != nullptr) {
         agent_->Finalize();

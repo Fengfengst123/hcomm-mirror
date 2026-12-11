@@ -60,7 +60,7 @@ private:
         bool ownsHandle{false};
     };
 
-    // 一个物理内存块复用同一份Fabric共享信息，活跃Window通过refCount共享成员映射。
+    // 同一物理内存块的多个已注册窗口共享映射；最后一个窗口注销后删除记录，再注册时重新Export。
     struct PaMappingInfo {
         void* baseUserVa{nullptr};
         size_t baseVaSize{0};
@@ -72,7 +72,8 @@ private:
         std::vector<CommMem> memberMems;           // 发布到HcommWindow的完整内存块信息
         size_t heapBaseOffset{0};                  // 当前内存块在单个成员对称VA空间内的偏移
         bool vaOffsetReserved{false};              // heapBaseOffset是否已从对称VA空间中分配
-        uint32_t refCount{0};                      // 复用当前物理内存映射的Window数量
+        uint32_t refCount{0};  // 持有本地Retain引用的Window数量，不是Runtime内部引用计数
+        bool releasing{false}; // 最后一个Window已开始清理，禁止复用部分释放的映射
     };
 
     struct WindowRecord {
@@ -82,6 +83,7 @@ private:
         // 用于将底层完整映射转换为当前用户子区间Window。
         size_t offsetInBaseVa{0};
         HcclCommSymWindow devWin{nullptr};
+        aclrtDrvMemHandle paHandle{nullptr}; // 本次注册持有的一份Retain引用，Free成功后置空
         std::shared_ptr<PaMappingInfo> paMapInfo;
     };
 
@@ -111,7 +113,8 @@ private:
     HcclResult PublishWindow(WindowRecord& record);
     HcclResult AddWindowRecord(std::unique_ptr<WindowRecord>& record, HcclComm comm);
     HcclResult ReleasePaMapping(WindowRecord& record);
-    HcclResult CleanupWindow(WindowRecord& record);
+    HcclResult ReleaseRetainedPhysicalHandle(WindowRecord& record);
+    HcclResult CleanupWindow(std::unique_ptr<WindowRecord>& record);
     void EraseWindowAddressRecord(uintptr_t userAddress, const WindowRecord* record);
 
     CollComm* collComm_{nullptr};
@@ -135,6 +138,8 @@ private:
     std::multimap<uintptr_t, std::unique_ptr<WindowRecord>> windowsByAddress_;
     std::unordered_map<HcclCommSymWindow, WindowRecord*> windowsByHandle_; // Window由windowsByAddress_持有
     std::unordered_map<aclrtDrvMemHandle, std::shared_ptr<PaMappingInfo>> paMappingMap_;
+    // 保存注册回滚时清理失败的窗口记录，供Finalize重试。
+    std::unique_ptr<WindowRecord> cleanupFailedWindow_;
     mutable std::mutex mutex_;
     bool finalized_{false};
 };
