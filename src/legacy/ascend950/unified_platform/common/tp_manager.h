@@ -212,6 +212,8 @@ private:
 
     std::mutex tpAttrCtxMutex;
     std::mutex tpAttrReqMutex;
+    /// 串行化 GetTpInfo：同一时刻只允许一次申请/写缓存，后来者在前者写完后走缓存命中。
+    std::mutex getTpInfoMutex;
 
     TpManager() = default;
     ~TpManager() = default;
